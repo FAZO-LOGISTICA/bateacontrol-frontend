@@ -1043,7 +1043,7 @@ function ViewBateas({ solicitudes, onNueva, loading, onAsignarBatea, clustering,
   const [editando, setEditando] = useState(null); // registro seleccionado para editar
   const [verDetalle, setVerDetalle] = useState(null); // registro seleccionado para ver detalle
   const filtradas = solicitudes.filter(s => {
-    const mT = grupoEstado(s.estado)===tab;
+    const mT = busqueda!=="" || grupoEstado(s.estado)===tab; // al buscar, se busca en todas las etapas
     const mE = filtro==="todos"||s.estado===filtro;
     const mB = busqueda===""||[s.nombre_vecino,s.direccion,s.folio,s.rut].some(v=>(v||"").toLowerCase().includes(busqueda.toLowerCase()));
     return mT&&mE&&mB;
@@ -1074,7 +1074,7 @@ function ViewBateas({ solicitudes, onNueva, loading, onAsignarBatea, clustering,
       </div>
       <TabsEtapa valor={tab} onChange={(t)=>{ setTab(t); setFiltro("todos"); }} lista={solicitudes} color={C.azul} />
       <div style={{ display:"flex", gap:12, marginBottom:20 }}>
-        <input placeholder="🔍 Buscar..." value={busqueda} onChange={e=>setBusqueda(e.target.value)} style={{ flex:1, padding:"10px 14px", borderRadius:8, border:"1px solid #DDD", fontSize:14, outline:"none" }} />
+        <input placeholder="🔍 Buscar por nombre, RUT, dirección o folio (en todas las etapas)..." value={busqueda} onChange={e=>setBusqueda(e.target.value)} style={{ flex:1, padding:"10px 14px", borderRadius:8, border:"1px solid #DDD", fontSize:14, outline:"none" }} />
         <select value={filtro} onChange={e=>setFiltro(e.target.value)} style={{ padding:"10px 14px", borderRadius:8, border:"1px solid #DDD", fontSize:14, background:"#FFF", cursor:"pointer" }}>
           <option value="todos">Todos los estados</option>
           {Object.entries(ESTADOS).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
@@ -3358,6 +3358,98 @@ function BotonesAccion({ id, endpoint, estado, color, onAsignar, onEditar, onRec
     </div>
   );
 }
+// ── BUSCADOR GLOBAL (bateas, desmalezados, caminos y visitas) ────────────────
+function normTxt(s) { return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,""); }
+function normRut(s) { return String(s||"").toLowerCase().replace(/[.\-\s]/g,""); }
+
+function BuscadorGlobal({ solicitudes, desmalezados, caminos, visitas, onSeleccionar }) {
+  const [q, setQ] = useState("");
+  const [abierto, setAbierto] = useState(false);
+  const texto = normTxt(q).trim();
+  const tokens = texto.split(/\s+/).filter(Boolean);
+  const rutQ = normRut(q);
+  const orden = { pendientes:0, en_curso:1, realizadas:2 };
+  let resultados = [];
+  if (texto.length >= 2) {
+    const fuentes = [
+      { tipo:"batea",       emoji:"🗑️", label:"Batea",        color:C.azul,    lista:solicitudes,  nombre:r=>r.nombre_vecino,       extra:r=>r.observaciones },
+      { tipo:"desmalezado", emoji:"🌿", label:"Desmalezado",  color:C.verde,   lista:desmalezados, nombre:r=>r.nombre_solicitante, extra:r=>r.descripcion },
+      { tipo:"camino",      emoji:"🛤️", label:"Camino",       color:C.naranja, lista:caminos,      nombre:r=>r.nombre_solicitante, extra:r=>r.descripcion_problema },
+      { tipo:"visita",      emoji:"🧭", label:"Visita",       color:C.morado,  lista:visitas,      nombre:r=>r.nombre_vecino,       extra:r=>r.motivo },
+    ];
+    for (const f of fuentes) {
+      for (const r of (f.lista||[])) {
+        const campos = normTxt([r.folio, f.nombre(r), r.direccion, r.telefono, r.rut, r.numero_batea, r.responsable, f.extra(r)].join(" "));
+        const okTexto = tokens.every(t => campos.includes(t));
+        const okRut = rutQ.length >= 4 && normRut(r.rut).includes(rutQ);
+        if (okTexto || okRut) {
+          resultados.push({ tipo:f.tipo, emoji:f.emoji, label:f.label, color:f.color, nombre:f.nombre(r), registro:r });
+        }
+      }
+    }
+    resultados.sort((a,b) => (orden[grupoEstado(a.registro.estado)]||0) - (orden[grupoEstado(b.registro.estado)]||0));
+  }
+  const total = resultados.length;
+  const mostrados = resultados.slice(0, 40);
+  const elegir = (res) => { setAbierto(false); onSeleccionar(res); };
+  return (
+    <div style={{ position:"relative", maxWidth:720 }}>
+      <div style={{ display:"flex", alignItems:"center", gap:8, background:"#FFF", border:"2px solid #1565C0", borderRadius:12, padding:"0 12px" }}>
+        <span style={{ fontSize:18 }}>🔍</span>
+        <input
+          value={q}
+          onChange={e=>{ setQ(e.target.value); setAbierto(true); }}
+          onFocus={()=>setAbierto(true)}
+          onKeyDown={e=>{ if (e.key==="Escape") { setAbierto(false); e.target.blur(); } if (e.key==="Enter" && mostrados.length>0) elegir(mostrados[0]); }}
+          placeholder="Buscar en todo el sistema: nombre, RUT, dirección, teléfono o folio..."
+          style={{ flex:1, border:"none", outline:"none", padding:"11px 4px", fontSize:14, background:"transparent" }}
+        />
+        {q && <button onClick={()=>{ setQ(""); setAbierto(false); }} style={{ border:"none", background:"#EEE", borderRadius:"50%", width:22, height:22, cursor:"pointer", fontSize:13, lineHeight:1 }}>×</button>}
+      </div>
+      {abierto && texto.length >= 2 && (
+        <>
+          <div onClick={()=>setAbierto(false)} style={{ position:"fixed", inset:0, zIndex:1400 }} />
+          <div style={{ position:"absolute", top:"calc(100% + 6px)", left:0, right:0, zIndex:1500, background:"#FFF", border:"1px solid #CCC", borderRadius:12, boxShadow:"0 12px 32px rgba(0,0,0,0.25)", maxHeight:460, overflowY:"auto" }}>
+            {total === 0 ? (
+              <div style={{ padding:20, textAlign:"center", color:"#888", fontSize:13 }}>Sin resultados para "{q}"</div>
+            ) : (
+              <>
+                <div style={{ padding:"8px 14px", fontSize:11, color:"#888", borderBottom:"1px solid #EEE", position:"sticky", top:0, background:"#F8FAFE" }}>
+                  {total} resultado(s){total>40 ? " — mostrando los primeros 40, afina la búsqueda" : ""} · Enter abre el primero
+                </div>
+                {mostrados.map(res => {
+                  const r = res.registro;
+                  const g = grupoEstado(r.estado);
+                  return (
+                    <div key={res.tipo+r.id} onClick={()=>elegir(res)} style={{ padding:"10px 14px", borderBottom:"1px solid #F0F0F0", cursor:"pointer", display:"flex", gap:12, alignItems:"center" }}
+                      onMouseEnter={e=>e.currentTarget.style.background="#F0F7FF"} onMouseLeave={e=>e.currentTarget.style.background="#FFF"}>
+                      <span style={{ fontSize:22 }}>{res.emoji}</span>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ display:"flex", gap:8, alignItems:"center", flexWrap:"wrap" }}>
+                          <span style={{ fontFamily:"monospace", fontWeight:700, fontSize:12, color:res.color }}>{r.folio}</span>
+                          <span style={{ fontWeight:600, fontSize:13 }}>{res.nombre || "Sin nombre"}</span>
+                          {r.es_emergencia && <EmergenciaBadge small />}
+                        </div>
+                        <div style={{ fontSize:12, color:"#666", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                          {r.direccion}{r.rut && r.rut!=="SIN-RUT" ? ` · ${r.rut}` : ""}{r.telefono ? ` · ${r.telefono}` : ""}
+                        </div>
+                      </div>
+                      <div style={{ textAlign:"right", whiteSpace:"nowrap" }}>
+                        <div style={{ fontSize:10, color:"#888" }}>{res.label}</div>
+                        <Badge estado={r.estado} small />
+                        <div style={{ fontSize:10, color:"#999", marginTop:2 }}>{g==="pendientes"?"Pendientes":g==="en_curso"?"En curso":"Realizadas"}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 // ── APP PRINCIPAL ─────────────────────────────────────────────────────────────
 export default function App() {
   const [activeView, setActiveView] = useState("dashboard");
@@ -3372,6 +3464,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [modalActivo, setModalActivo] = useState(null);
   const [modalAsignar, setModalAsignar] = useState(false);
+  const [detalleGlobal, setDetalleGlobal] = useState(null); // resultado elegido en el buscador global
   const [clustering, setClustering] = useState(false);
   const [resultadoClustering, setResultadoClustering] = useState(null);
   const cargarDatos = useCallback(async () => {
@@ -3448,7 +3541,19 @@ export default function App() {
     <div style={{ display:"flex", minHeight:"100vh", background:C.fondo, fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" }}>
       <style>{`* { box-sizing:border-box; } .leaflet-container { z-index:1; } @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.6; } }`}</style>
       <Sidebar activeView={activeView} setActiveView={setActiveView} />
-      <main style={{ flex:1, overflow:"auto", display:"flex", flexDirection:"column" }}>{renderView()}</main>
+      <main style={{ flex:1, overflow:"auto", display:"flex", flexDirection:"column" }}>
+        <div style={{ padding:"12px 28px", background:"#FFF", borderBottom:"1px solid #E0E0E0", position:"relative", zIndex:1500 }}>
+          <BuscadorGlobal
+            solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} visitas={visitas}
+            onSeleccionar={(res)=>setDetalleGlobal(res)}
+          />
+        </div>
+        {renderView()}
+      </main>
+      {detalleGlobal && (detalleGlobal.tipo==="batea"
+        ? <ModalDetalleSolicitud solicitud={detalleGlobal.registro} onClose={()=>setDetalleGlobal(null)} />
+        : <ModalDetalleGenerico tipo={detalleGlobal.tipo} registro={detalleGlobal.registro} onClose={()=>setDetalleGlobal(null)} />
+      )}
       {modalActivo==="visita"      && <ModalVisita      onClose={()=>setModalActivo(null)} onGuardar={handleGuardar} />}
       {modalActivo==="batea"       && <ModalBatea       onClose={()=>setModalActivo(null)} onGuardar={handleGuardar} vecinoPrelleno={vecinoPrelleno} />}
       {modalActivo==="desmalezado" && <ModalDesmalezado onClose={()=>setModalActivo(null)} onGuardar={handleGuardar} vecinoPrelleno={vecinoPrelleno} />}
