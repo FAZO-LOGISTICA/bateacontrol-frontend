@@ -17,12 +17,23 @@ const CLOUDINARY_PRESET = "bateacontrol";
 // ngrok (plan gratis) muestra una pagina de advertencia a quien entra por navegador.
 // Este header le dice a ngrok que la peticion viene de nuestra app y que la deje pasar directo.
 // No afecta nada si el backend esta detras de Cloudflare Tunnel (el header simplemente se ignora).
+// Sesion del usuario (dura mientras la pestana este abierta; maximo 12 h en el servidor)
+const SESION_KEY = "bc_sesion";
+function leerSesion() { try { return JSON.parse(sessionStorage.getItem(SESION_KEY)); } catch { return null; } }
+function guardarSesion(s) { sessionStorage.setItem(SESION_KEY, JSON.stringify(s)); }
+function borrarSesion() { sessionStorage.removeItem(SESION_KEY); }
 (function () {
   const _origFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     if (url.startsWith(API_URL)) {
-      init = { ...(init || {}), headers: { ...((init && init.headers) || {}), "ngrok-skip-browser-warning": "true" } };
+      const token = leerSesion()?.token;
+      init = { ...(init || {}), headers: { ...((init && init.headers) || {}), "ngrok-skip-browser-warning": "true", ...(token ? { Authorization: `Bearer ${token}` } : {}) } };
+      // Sesion vencida o usuario desactivado: vuelve a la pantalla de ingreso
+      return _origFetch(input, init).then(r => {
+        if (r.status === 401 && !url.endsWith("/api/auth/ingresar")) { borrarSesion(); window.dispatchEvent(new Event("bc:sesion-vencida")); }
+        return r;
+      });
     }
     return _origFetch(input, init);
   };
@@ -659,7 +670,7 @@ function ModalCamino({ onClose, onGuardar, vecinoPrelleno }) {
     </Modal>
   );
 }
-function Sidebar({ activeView, setActiveView }) {
+function Sidebar({ activeView, setActiveView, usuario, onSalir, onClave }) {
   const items = [
     { id:"dashboard",    icon:"📊", label:"Dashboard"        },
     { id:"visitas",      icon:"🧭", label:"Visitas Técnicas" },
@@ -671,6 +682,8 @@ function Sidebar({ activeView, setActiveView }) {
     { id:"mapa",         icon:"🗺️", label:"Mapa Operacional" },
     { id:"alertas",      icon:"🔔", label:"Alertas"          },
     { id:"reportes",     icon:"📄", label:"Reportes"         },
+    { id:"aseo",         icon:"♻️", label:"Reportes Aseo"    },
+    ...(usuario?.rol === "admin" ? [{ id:"usuarios", icon:"👥", label:"Usuarios" }] : []),
   ];
   return (
     <div style={{ width:220, minHeight:"100vh", background:"#0D2137", display:"flex", flexDirection:"column", flexShrink:0 }}>
@@ -700,11 +713,15 @@ function Sidebar({ activeView, setActiveView }) {
       </nav>
       <div style={{ padding:"14px 20px", borderTop:"1px solid #1E3A5F" }}>
         <div style={{ display:"flex", alignItems:"center", gap:10 }}>
-          <div style={{ width:30, height:30, background:C.azulC, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:13, color:"#FFF", fontWeight:700 }}>A</div>
-          <div>
-            <div style={{ color:"#FFF", fontSize:12, fontWeight:600 }}>Administrador</div>
-            <div style={{ color:"#7FB3D3", fontSize:10 }}>admin@municipio.cl</div>
+          <div style={{ width:30, height:30, background:C.azulC, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:13, color:"#FFF", fontWeight:700 }}>{(usuario?.nombre || "?").charAt(0).toUpperCase()}</div>
+          <div style={{ minWidth:0 }}>
+            <div style={{ color:"#FFF", fontSize:12, fontWeight:600, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{usuario?.nombre}</div>
+            <div style={{ color:"#7FB3D3", fontSize:10 }}>{usuario?.rol === "admin" ? "Administrador" : "Operador"}</div>
           </div>
+        </div>
+        <div style={{ display:"flex", gap:6, marginTop:10 }}>
+          <button onClick={onClave} style={{ flex:1, padding:"6px 0", borderRadius:6, border:"1px solid #1E3A5F", background:"transparent", color:"#B0C4DE", fontSize:11, cursor:"pointer" }}>🔑 Clave</button>
+          <button onClick={onSalir} style={{ flex:1, padding:"6px 0", borderRadius:6, border:"1px solid #1E3A5F", background:"transparent", color:"#B0C4DE", fontSize:11, cursor:"pointer" }}>Salir</button>
         </div>
       </div>
     </div>
@@ -3307,6 +3324,209 @@ function ViewReportes({ solicitudes, desmalezados, caminos, operativos, operativ
     </div>
   );
 }
+// ═══════════════════════════════════════════════════════════════════════════════
+// REPORTES ASEO (AseoRuta · Laguna Verde)
+// Los reportes de vecinos viven en AseoRuta; BateaControl los ve y gestiona a
+// través de /api/aseo/* (backend). La respuesta que se escribe aquí la ve el
+// vecino al consultar su folio.
+// ═══════════════════════════════════════════════════════════════════════════════
+const COLOR_ASEO = "#00796B";
+const BG_ASEO = "#E0F2F1";
+const ESTADOS_ASEO = [
+  ["recibido", "Recibido"],
+  ["en_gestion", "En gestión"],
+  ["resuelto", "Resuelto"],
+  ["derivado", "Derivado"],
+  ["cerrado_sin_accion", "Cerrado sin acción"],
+];
+const TIPO_ASEO_ICON = { microbasural:"🗑️", no_paso_camion:"🚛", denuncia_anonima:"🚨", consulta:"💬" };
+
+// Las fotos se piden con fetch (lleva el header de ngrok) y se muestran como blob
+function FotoAseo({ ruta, alto=110 }) {
+  const [url, setUrl] = useState(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let vivo = true, objeto = null;
+    fetch(`${API_URL}${ruta}`)
+      .then(r => { if (!r.ok) throw new Error(); return r.blob(); })
+      .then(b => { objeto = URL.createObjectURL(b); if (vivo) setUrl(objeto); })
+      .catch(() => vivo && setError(true));
+    return () => { vivo = false; if (objeto) URL.revokeObjectURL(objeto); };
+  }, [ruta]);
+  if (error) return <div style={{ height:alto, display:"flex", alignItems:"center", justifyContent:"center", background:"#F5F5F5", borderRadius:8, fontSize:11, color:"#999" }}>Foto no disponible</div>;
+  if (!url) return <div style={{ height:alto, display:"flex", alignItems:"center", justifyContent:"center", background:"#F5F5F5", borderRadius:8, fontSize:11, color:"#999" }}>⏳</div>;
+  return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt="foto" style={{ width:"100%", height:alto, objectFit:"cover", borderRadius:8, border:"1px solid #DDD" }} /></a>;
+}
+
+function ModalCasoAseo({ caso, onClose, onGuardado }) {
+  const [estado, setEstado] = useState(caso.estado_aseo);
+  const [comentario, setComentario] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const tieneCoords = caso.latitud && caso.longitud;
+  const guardar = async () => {
+    if (["derivado","cerrado_sin_accion"].includes(estado) && !comentario.trim()) {
+      setError("Para derivar o cerrar sin acción, escriba el motivo (lo verá el vecino)."); return;
+    }
+    setGuardando(true); setError("");
+    try {
+      const res = await fetch(`${API_URL}/api/aseo/casos/${caso.id}/estado`, {
+        method:"PUT", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ estado, comentario })
+      });
+      const data = await res.json();
+      if (!res.ok) { setError(data.detail || "Error al guardar"); setGuardando(false); return; }
+      alert(data.correo_enviado ? "✅ Guardado y avisado al vecino por correo" : "✅ Guardado. El vecino lo verá al consultar su folio.");
+      onGuardado();
+    } catch { setError("Error de conexión"); }
+    setGuardando(false);
+  };
+  return (
+    <Modal titulo={`${TIPO_ASEO_ICON[caso.tipo]||"♻️"} ${caso.folio} — ${caso.tipo_texto}`} color={caso.tipo==="denuncia_anonima"?C.rojo:COLOR_ASEO} onClose={onClose}>
+      <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center" }}>
+        <span style={{ background:BG_ASEO, color:COLOR_ASEO, padding:"3px 10px", borderRadius:20, fontSize:12, fontWeight:700 }}>{caso.estado_texto}</span>
+        {caso.anonimo && <span style={{ background:"#ECFDF5", color:"#065F46", padding:"3px 10px", borderRadius:20, fontSize:12, fontWeight:700 }}>🔒 Anónima</span>}
+        {caso.revisar_al_cierre && <span style={{ background:"#FEF3C7", color:"#92400E", padding:"3px 10px", borderRadius:20, fontSize:12, fontWeight:700 }}>Revisar al cierre de jornada</span>}
+        <span style={{ fontSize:12, color:"#888" }}>{caso.fecha_solicitud} · {caso.dias_pendiente} día(s)</span>
+      </div>
+      <SeccionForm titulo="📝 Lo que reporta el vecino" color={COLOR_ASEO}>
+        <div style={{ fontSize:14, whiteSpace:"pre-wrap", lineHeight:1.5 }}>{caso.descripcion || "Sin descripción"}</div>
+        {caso.fecha_hecho && <div style={{ fontSize:12, color:"#555", marginTop:8 }}><b>Cuándo ocurrió (aprox.):</b> {caso.fecha_hecho}</div>}
+        {caso.en_vehiculo && (
+          <div style={{ fontSize:13, marginTop:8, fontWeight:600 }}>🚗 Desde vehículo
+            {caso.patente && <> · Patente <span style={{ fontFamily:"monospace", fontWeight:800, letterSpacing:2, border:"2px solid #111", borderRadius:6, padding:"0 6px" }}>{caso.patente}</span></>}
+            {caso.vehiculo_desc && <> · {caso.vehiculo_desc}</>}
+          </div>
+        )}
+        {caso.persona_desc && <div style={{ fontSize:12, color:"#555", marginTop:6 }}><b>Persona:</b> {caso.persona_desc}</div>}
+      </SeccionForm>
+      <SeccionForm titulo="📍 Ubicación y contacto" color={COLOR_ASEO}>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+          <DetalleFila label="Sector / Ruta" valor={caso.sector || "Fuera de las rutas"} />
+          <DetalleFila label="Vecino" valor={caso.anonimo ? "Denunciante anónimo (no se guardan sus datos)" : caso.nombre_vecino} />
+          {!caso.anonimo && <DetalleFila label="Teléfono" valor={caso.telefono} />}
+          {!caso.anonimo && <DetalleFila label="Correo" valor={caso.correo} />}
+          {tieneCoords && (
+            <div style={{ gridColumn:"1/-1" }}>
+              <a href={`https://www.google.com/maps?q=${caso.latitud},${caso.longitud}`} target="_blank" rel="noreferrer" style={{ fontSize:12, color:COLOR_ASEO, fontWeight:600 }}>📍 Ver ubicación en Google Maps →</a>
+            </div>
+          )}
+        </div>
+      </SeccionForm>
+      {caso.fotos.length > 0 && (
+        <SeccionForm titulo={`📷 Fotos (${caso.fotos.length})`} color={COLOR_ASEO}>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:10 }}>
+            {caso.fotos.map(r => <FotoAseo key={r} ruta={r} />)}
+          </div>
+        </SeccionForm>
+      )}
+      <SeccionForm titulo="✍️ Gestionar" color={COLOR_ASEO}>
+        <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+          <Field label="Estado">
+            <select style={inp} value={estado} onChange={e=>setEstado(e.target.value)}>
+              {ESTADOS_ASEO.map(([v,t]) => <option key={v} value={v}>{t}</option>)}
+            </select>
+          </Field>
+          <Field label="Respuesta para el vecino (la ve al consultar su folio)">
+            <textarea style={{...inp, minHeight:70, resize:"vertical"}} value={comentario} onChange={e=>setComentario(e.target.value)} placeholder="Ej: Se coordinó el retiro para esta semana." />
+          </Field>
+          {error && <div style={{ fontSize:12, color:C.rojo }}>{error}</div>}
+        </div>
+      </SeccionForm>
+      <BotonesModal onClose={onClose} onGuardar={guardar} guardando={guardando} subiendo={false} />
+    </Modal>
+  );
+}
+
+function ViewAseo() {
+  const [casos, setCasos] = useState([]);
+  const [resumen, setResumen] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("pendientes");
+  const [tipo, setTipo] = useState("todos");
+  const [busqueda, setBusqueda] = useState("");
+  const [abierto, setAbierto] = useState(null);
+  const cargar = useCallback(async () => {
+    try {
+      const [rC, rR] = await Promise.all([fetch(`${API_URL}/api/aseo/casos`), fetch(`${API_URL}/api/aseo/resumen`)]);
+      const dC = await rC.json();
+      if (!rC.ok) { setError(dC.detail || "No se pudo leer AseoRuta"); setLoading(false); return; }
+      setCasos(dC.casos || []); setError("");
+      if (rR.ok) setResumen(await rR.json());
+    } catch { setError("Error de conexión con el servidor"); }
+    setLoading(false);
+  }, []);
+  useEffect(() => {
+    cargar();
+    const t = setInterval(cargar, 60000);   // los reportes llegan solos cada pocos minutos
+    return () => clearInterval(t);
+  }, [cargar]);
+  const lista = casos.filter(c =>
+    grupoEstado(c.estado) === tab &&
+    (tipo === "todos" || c.tipo === tipo) &&
+    (busqueda === "" || [c.folio, c.nombre_vecino, c.sector, c.descripcion, c.patente].some(v => (v||"").toLowerCase().includes(busqueda.toLowerCase())))
+  );
+  const fechaArchivo = new Date().toLocaleDateString("es-CL").replace(/\//g,"-");
+  const columnasExport = ["Folio","Tipo","Fecha","Sector","Vecino","Contacto","Descripción","Patente","Estado"];
+  const filasExport = () => lista.map(c => [c.folio, c.tipo_texto, c.fecha_solicitud, c.sector||"Fuera de rutas", c.nombre_vecino, c.anonimo?"—":[c.telefono,c.correo].filter(Boolean).join(" / "), c.descripcion, c.patente, c.estado_texto]);
+  return (
+    <div style={{ padding:28 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:8 }}>
+        <h1 style={{ margin:0, fontSize:22, fontWeight:700, color:"#1A2A3A" }}>♻️ Reportes Aseo — Laguna Verde</h1>
+        <div style={{ display:"flex", gap:10 }}>
+          <button onClick={()=>exportarListaExcel(filasExport(), columnasExport, `Reportes_Aseo_${fechaArchivo}.csv`)} style={{ background:"#E8F5E9", color:C.verde, border:`1px solid ${C.verde}33`, borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>📊 Excel</button>
+          <button onClick={()=>exportarListaPDF(filasExport(), columnasExport, "Reportes Aseo — Laguna Verde", `Reportes_Aseo_${fechaArchivo}.pdf`)} style={{ background:"#FFEBEE", color:C.rojo, border:`1px solid ${C.rojo}33`, borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>📄 PDF</button>
+          <button onClick={()=>{ setLoading(true); cargar(); }} style={{ background:BG_ASEO, color:COLOR_ASEO, border:`1px solid ${COLOR_ASEO}33`, borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>↻ Actualizar</button>
+        </div>
+      </div>
+      <p style={{ margin:"0 0 18px", color:"#666", fontSize:14 }}>Reportes que envían los vecinos desde la página de aseo (microbasurales, "no pasó el camión", denuncias anónimas y consultas). Haz clic en una fila para ver el detalle y responder.</p>
+      {error && <div style={{ background:"#FFEBEE", border:"1px solid #FFCDD2", borderRadius:8, padding:"10px 14px", fontSize:13, color:C.rojo, marginBottom:16 }}>⚠️ {error}</div>}
+      {resumen && (
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:12, marginBottom:20 }}>
+          <KPICard label="Pendientes" value={resumen.pendientes} icon="⏳" color={C.rojo} bg={C.rojoS} />
+          <KPICard label="En gestión" value={resumen.en_curso} icon="🚧" color={C.naranja} bg={C.naranjaS} />
+          <KPICard label="Cerrados" value={resumen.completados} icon="✅" color={C.verde} bg={C.verdeS} />
+          <KPICard label="Denuncias anónimas" value={resumen.denuncias} icon="🚨" color={C.morado} bg={C.moradoS} />
+          <KPICard label="Este mes" value={resumen.este_mes} icon="📅" color={COLOR_ASEO} bg={BG_ASEO} />
+        </div>
+      )}
+      <TabsEtapa valor={tab} onChange={setTab} lista={casos} color={COLOR_ASEO} />
+      <div style={{ display:"flex", gap:12, marginBottom:20 }}>
+        <input placeholder="🔍 Buscar folio, vecino, sector, patente..." value={busqueda} onChange={e=>setBusqueda(e.target.value)} style={{ flex:1, padding:"10px 14px", borderRadius:8, border:"1px solid #DDD", fontSize:14, outline:"none" }} />
+        <select value={tipo} onChange={e=>setTipo(e.target.value)} style={{ padding:"10px 14px", borderRadius:8, border:"1px solid #DDD", fontSize:14, background:"#FFF", cursor:"pointer" }}>
+          <option value="todos">Todos los tipos</option>
+          <option value="microbasural">🗑️ Microbasural</option>
+          <option value="no_paso_camion">🚛 No pasó el camión</option>
+          <option value="denuncia_anonima">🚨 Denuncia anónima</option>
+          <option value="consulta">💬 Consulta</option>
+        </select>
+      </div>
+      {loading ? <div style={{ textAlign:"center", padding:40, color:"#888" }}>⏳ Cargando...</div> : (
+        <TablaGenerica
+          columnas={["Folio","Tipo","Fecha","Sector","Vecino","Descripción","Fotos","Estado","Días"]}
+          filas={lista.map((c,i) => ({
+            key:c.id, critica:c.tipo==="denuncia_anonima"&&c.estado==="pendiente", par:i%2===0,
+            onClick:()=>setAbierto(c),
+            celdas:[
+              <span style={{ fontFamily:"monospace", color:COLOR_ASEO, fontWeight:600, fontSize:12 }}>{c.folio}</span>,
+              <span style={{ fontSize:12 }}>{TIPO_ASEO_ICON[c.tipo]} {c.tipo_texto}{c.patente && <span style={{ marginLeft:6, fontFamily:"monospace", fontWeight:700 }}>[{c.patente}]</span>}</span>,
+              <span style={{ fontSize:12, color:"#666" }}>{c.fecha_solicitud}</span>,
+              <span style={{ fontSize:12, color:"#666" }}>{c.sector || "Fuera de rutas"}</span>,
+              <span style={{ fontSize:12 }}>{c.nombre_vecino}</span>,
+              <span style={{ fontSize:12, color:"#555", maxWidth:260, display:"inline-block", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{c.descripcion}</span>,
+              <span style={{ fontSize:12 }}>{c.fotos.length ? `📷 ${c.fotos.length}` : "—"}</span>,
+              <span style={{ background:BG_ASEO, color:COLOR_ASEO, padding:"2px 8px", borderRadius:20, fontSize:11, fontWeight:600, whiteSpace:"nowrap" }}>{c.estado_texto}</span>,
+              <span style={{ fontWeight:700, color:c.dias_pendiente>=7?C.rojo:c.dias_pendiente>=3?C.naranja:C.verde }}>{c.dias_pendiente}d</span>,
+            ]
+          }))}
+          total={casos.length}
+        />
+      )}
+      {abierto && <ModalCasoAseo caso={abierto} onClose={()=>setAbierto(null)} onGuardado={()=>{ setAbierto(null); cargar(); }} />}
+    </div>
+  );
+}
 // ── BOTONES DE ACCIÓN AGRUPADOS (Asignar / Editar / Realizada / Eliminar) ─────
 function BotonesAccion({ id, endpoint, estado, color, onAsignar, onEditar, onRecargar, labelAsignar="📋 Asignar" }) {
   const handleRealizada = async () => {
@@ -3452,8 +3672,161 @@ function BuscadorGlobal({ solicitudes, desmalezados, caminos, visitas, operativo
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// USUARIOS Y CONTRASEÑAS
+// ═══════════════════════════════════════════════════════════════════════════════
+function LoginBC({ onIngresar }) {
+  const [usuario, setUsuario] = useState("");
+  const [clave, setClave] = useState("");
+  const [error, setError] = useState("");
+  const [entrando, setEntrando] = useState(false);
+  const entrar = async (e) => {
+    e.preventDefault();
+    setEntrando(true); setError("");
+    try {
+      const res = await fetch(`${API_URL}/api/auth/ingresar`, {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ usuario, clave })
+      });
+      const data = await res.json();
+      if (!res.ok) { setError(data.detail || "No se pudo ingresar"); setEntrando(false); return; }
+      guardarSesion(data);
+      onIngresar(data.usuario);
+    } catch { setError("No hay conexión con el servidor de BateaControl."); }
+    setEntrando(false);
+  };
+  return (
+    <div style={{ minHeight:"100vh", display:"flex", alignItems:"center", justifyContent:"center", background:"#0D2137", fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif", padding:20 }}>
+      <form onSubmit={entrar} style={{ background:"#FFF", borderRadius:16, padding:32, width:"100%", maxWidth:380, display:"flex", flexDirection:"column", gap:14, boxShadow:"0 20px 60px rgba(0,0,0,0.35)" }}>
+        <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:6 }}>
+          <div style={{ width:44, height:44, background:C.azulC, borderRadius:12, display:"flex", alignItems:"center", justifyContent:"center", fontSize:24 }}>🗑️</div>
+          <div>
+            <div style={{ fontWeight:800, fontSize:18, color:"#1A2A3A" }}>BateaControl</div>
+            <div style={{ fontSize:12, color:"#888" }}>Sistema Municipal — acceso interno</div>
+          </div>
+        </div>
+        <Field label="Usuario">
+          <input style={inp} value={usuario} onChange={e=>setUsuario(e.target.value)} autoFocus required autoComplete="username" />
+        </Field>
+        <Field label="Contraseña">
+          <input style={inp} type="password" value={clave} onChange={e=>setClave(e.target.value)} required autoComplete="current-password" />
+        </Field>
+        {error && <div style={{ fontSize:13, color:C.rojo, fontWeight:600 }}>{error}</div>}
+        <button type="submit" disabled={entrando} style={{ padding:"12px", borderRadius:10, border:"none", background:entrando?"#888":C.azul, color:"#FFF", fontSize:15, fontWeight:700, cursor:entrando?"not-allowed":"pointer" }}>
+          {entrando ? "⏳ Entrando..." : "Entrar"}
+        </button>
+        <div style={{ fontSize:11, color:"#999", textAlign:"center" }}>¿Olvidó su contraseña? Pídale al administrador que la cambie.</div>
+      </form>
+    </div>
+  );
+}
+
+function ModalClaveBC({ onClose }) {
+  const [actual, setActual] = useState("");
+  const [nueva, setNueva] = useState("");
+  const [msg, setMsg] = useState("");
+  const guardar = async () => {
+    const res = await fetch(`${API_URL}/api/auth/cambiar-clave`, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ actual, nueva })
+    });
+    const data = await res.json();
+    setMsg(res.ok ? "✅ Contraseña cambiada." : "❌ " + (data.detail || "Error"));
+    if (res.ok) { setActual(""); setNueva(""); }
+  };
+  return (
+    <Modal titulo="🔑 Cambiar mi contraseña" color={C.azul} onClose={onClose}>
+      <Field label="Contraseña actual"><input style={inp} type="password" value={actual} onChange={e=>setActual(e.target.value)} /></Field>
+      <Field label="Nueva contraseña (mínimo 8)"><input style={inp} type="password" value={nueva} onChange={e=>setNueva(e.target.value)} /></Field>
+      {msg && <div style={{ fontSize:13, fontWeight:600 }}>{msg}</div>}
+      <BotonesModal onClose={onClose} onGuardar={guardar} guardando={false} subiendo={false} />
+    </Modal>
+  );
+}
+
+function ViewUsuariosBC({ yo }) {
+  const [lista, setLista] = useState([]);
+  const [nuevo, setNuevo] = useState({ nombre:"", usuario:"", clave:"", rol:"operador" });
+  const [msg, setMsg] = useState("");
+  const cargar = useCallback(async () => {
+    const res = await fetch(`${API_URL}/api/usuarios`);
+    if (res.ok) setLista((await res.json()).usuarios || []);
+  }, []);
+  useEffect(() => { cargar(); }, [cargar]);
+  const llamar = async (ruta, metodo, body, ok) => {
+    setMsg("");
+    const res = await fetch(`${API_URL}${ruta}`, { method:metodo, headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) });
+    const data = await res.json();
+    if (res.ok) { setMsg("✅ " + ok); cargar(); return true; }
+    setMsg("❌ " + (data.detail || "Error")); return false;
+  };
+  const crear = async () => {
+    if (await llamar("/api/usuarios", "POST", nuevo, `Usuario ${nuevo.usuario} creado. Entréguele su usuario y la contraseña inicial.`))
+      setNuevo({ nombre:"", usuario:"", clave:"", rol:"operador" });
+  };
+  const fmt = (f) => f ? new Date(f).toLocaleString("es-CL", { dateStyle:"short", timeStyle:"short" }) : "Nunca";
+  const set = (k,v) => setNuevo(n=>({...n,[k]:v}));
+  return (
+    <div style={{ padding:28 }}>
+      <h1 style={{ margin:"0 0 6px", fontSize:22, fontWeight:700, color:"#1A2A3A" }}>👥 Usuarios de BateaControl</h1>
+      <p style={{ margin:"0 0 18px", color:"#666", fontSize:14 }}>Operador: usa todo BateaControl. Administrador: además crea y desactiva usuarios.</p>
+      <SeccionForm titulo="➕ Crear usuario" color={C.azul}>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 140px auto", gap:10, alignItems:"end" }}>
+          <Field label="Nombre"><input style={inp} value={nuevo.nombre} onChange={e=>set("nombre",e.target.value)} placeholder="Nombre y apellido" /></Field>
+          <Field label="Usuario"><input style={inp} value={nuevo.usuario} onChange={e=>set("usuario",e.target.value)} placeholder="ej. maria.perez" /></Field>
+          <Field label="Contraseña inicial"><input style={inp} value={nuevo.clave} onChange={e=>set("clave",e.target.value)} placeholder="mínimo 8" /></Field>
+          <Field label="Rol">
+            <select style={inp} value={nuevo.rol} onChange={e=>set("rol",e.target.value)}>
+              <option value="operador">Operador</option>
+              <option value="admin">Administrador</option>
+            </select>
+          </Field>
+          <button onClick={crear} style={{ padding:"10px 18px", borderRadius:8, border:"none", background:C.azul, color:"#FFF", fontWeight:700, cursor:"pointer", height:42 }}>Crear</button>
+        </div>
+      </SeccionForm>
+      {msg && <div style={{ margin:"12px 0", fontSize:13, fontWeight:600 }}>{msg}</div>}
+      <div style={{ marginTop:16 }}>
+        <TablaGenerica
+          columnas={["Nombre","Usuario","Rol","Último acceso","Estado","Acción"]}
+          filas={lista.map((u,i) => {
+            const esYo = u.id === yo.id;
+            return {
+              key:u.id, par:i%2===0,
+              celdas:[
+                <span style={{ fontWeight:600, opacity:u.activo?1:.5 }}>{u.nombre}{esYo && " (usted)"}</span>,
+                <span style={{ fontFamily:"monospace", fontSize:12 }}>{u.usuario}</span>,
+                <select value={u.rol} disabled={esYo} onChange={e=>llamar(`/api/usuarios/${u.id}`, "PATCH", { rol:e.target.value }, "Rol actualizado")} style={{ padding:"5px 8px", borderRadius:6, border:"1px solid #DDD" }}>
+                  <option value="operador">Operador</option>
+                  <option value="admin">Administrador</option>
+                </select>,
+                <span style={{ fontSize:12, color:"#666" }}>{fmt(u.ultimo_acceso)}</span>,
+                <span style={{ fontSize:12, fontWeight:600, color:u.activo?C.verde:"#999" }}>{u.activo?"Activo":"Desactivado"}</span>,
+                <div style={{ display:"flex", gap:6 }}>
+                  {!esYo && <button onClick={()=>{ const c = window.prompt(`Nueva contraseña para ${u.nombre} (mínimo 8):`); if (c) llamar(`/api/usuarios/${u.id}`, "PATCH", { clave:c }, "Contraseña cambiada"); }} style={{ padding:"5px 10px", borderRadius:6, border:"1px solid #DDD", background:"#FFF", cursor:"pointer", fontSize:12 }}>🔑 Clave</button>}
+                  {!esYo && <button onClick={()=>llamar(`/api/usuarios/${u.id}`, "PATCH", { activo:!u.activo }, u.activo?"Usuario desactivado":"Usuario activado")} style={{ padding:"5px 10px", borderRadius:6, border:`1px solid ${u.activo?C.rojo:C.verde}`, background:"#FFF", color:u.activo?C.rojo:C.verde, cursor:"pointer", fontSize:12 }}>{u.activo?"Desactivar":"Activar"}</button>}
+                </div>
+              ]
+            };
+          })}
+          total={lista.length}
+        />
+      </div>
+    </div>
+  );
+}
 // ── APP PRINCIPAL ─────────────────────────────────────────────────────────────
 export default function App() {
+  const [usuario, setUsuario] = useState(() => leerSesion()?.usuario || null);
+  const [modalClave, setModalClave] = useState(false);
+  useEffect(() => {
+    const vencida = () => setUsuario(null);
+    window.addEventListener("bc:sesion-vencida", vencida);
+    return () => window.removeEventListener("bc:sesion-vencida", vencida);
+  }, []);
+  const salir = async () => {
+    try { await fetch(`${API_URL}/api/auth/salir`, { method:"POST" }); } catch {}
+    borrarSesion(); setUsuario(null);
+  };
   const [activeView, setActiveView] = useState("dashboard");
   const [solicitudes, setSolicitudes] = useState([]);
   const [visitas, setVisitas] = useState([]);
@@ -3492,7 +3865,7 @@ export default function App() {
     } catch(err) { console.error("Error:", err); }
     setLoading(false);
   }, []);
-  useEffect(() => { cargarDatos(); }, [cargarDatos]);
+  useEffect(() => { if (usuario) cargarDatos(); }, [cargarDatos, usuario]);
   const [idsAsignar, setIdsAsignar] = useState(null); // null = todas las pendientes; [ids] = caso especial
   const handleAsignarBatea = (ids) => { setIdsAsignar(Array.isArray(ids) ? ids : null); setModalAsignar(true); };
   const handleConfirmarAsignacion = useCallback(async (diasUso, fechaInicio) => {
@@ -3535,14 +3908,17 @@ export default function App() {
       case "op_central":   return <ViewOperativoCentral operativos={operativosCentrales} loading={loading} onRecargar={cargarDatos} />;
       case "mapa":         return <ViewMapa solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} />;
       case "alertas":      return <ViewAlertas solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} />;
+      case "aseo":         return <ViewAseo />;
+      case "usuarios":     return usuario?.rol === "admin" ? <ViewUsuariosBC yo={usuario} /> : null;
       case "reportes":     return <ViewReportes solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} operativosCentrales={operativosCentrales} visitas={visitas} />;
       default: return <div style={{ padding:40, textAlign:"center", color:"#888" }}><div style={{ fontSize:48, marginBottom:16 }}>🚧</div><h2>Módulo en desarrollo</h2></div>;
     }
   };
+  if (!usuario) return <LoginBC onIngresar={(u) => { setUsuario(u); setActiveView("dashboard"); setLoading(true); }} />;
   return (
     <div style={{ display:"flex", minHeight:"100vh", background:C.fondo, fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" }}>
       <style>{`* { box-sizing:border-box; } .leaflet-container { z-index:1; } @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.6; } }`}</style>
-      <Sidebar activeView={activeView} setActiveView={setActiveView} />
+      <Sidebar activeView={activeView} setActiveView={setActiveView} usuario={usuario} onSalir={salir} onClave={()=>setModalClave(true)} />
       <main style={{ flex:1, overflow:"auto", display:"flex", flexDirection:"column" }}>
         <div style={{ padding:"12px 28px", background:"#FFF", borderBottom:"1px solid #E0E0E0", position:"relative", zIndex:1500 }}>
           <BuscadorGlobal
@@ -3561,6 +3937,7 @@ export default function App() {
       {modalActivo==="desmalezado" && <ModalDesmalezado onClose={()=>setModalActivo(null)} onGuardar={handleGuardar} vecinoPrelleno={vecinoPrelleno} />}
       {modalActivo==="camino"      && <ModalCamino      onClose={()=>setModalActivo(null)} onGuardar={handleGuardar} vecinoPrelleno={vecinoPrelleno} />}
       {modalAsignar && <ModalAsignarBatea ids={idsAsignar} onClose={()=>setModalAsignar(false)} onConfirmar={handleConfirmarAsignacion} />}
+      {modalClave && <ModalClaveBC onClose={()=>setModalClave(false)} />}
       {resultadoClustering && <ModalClusteringResultado resultado={resultadoClustering} onClose={()=>setResultadoClustering(null)} />}
     </div>
   );
