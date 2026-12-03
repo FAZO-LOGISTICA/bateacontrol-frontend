@@ -3362,7 +3362,7 @@ function BotonesAccion({ id, endpoint, estado, color, onAsignar, onEditar, onRec
 function normTxt(s) { return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,""); }
 function normRut(s) { return String(s||"").toLowerCase().replace(/[.\-\s]/g,""); }
 
-function BuscadorGlobal({ solicitudes, desmalezados, caminos, visitas, onSeleccionar }) {
+function BuscadorGlobal({ solicitudes, desmalezados, caminos, visitas, operativosCentrales, onSeleccionar }) {
   const [q, setQ] = useState("");
   const [abierto, setAbierto] = useState(false);
   const texto = normTxt(q).trim();
@@ -3376,6 +3376,8 @@ function BuscadorGlobal({ solicitudes, desmalezados, caminos, visitas, onSelecci
       { tipo:"desmalezado", emoji:"🌿", label:"Desmalezado",  color:C.verde,   lista:desmalezados, nombre:r=>r.nombre_solicitante, extra:r=>r.descripcion },
       { tipo:"camino",      emoji:"🛤️", label:"Camino",       color:C.naranja, lista:caminos,      nombre:r=>r.nombre_solicitante, extra:r=>r.descripcion_problema },
       { tipo:"visita",      emoji:"🧭", label:"Visita",       color:C.morado,  lista:visitas,      nombre:r=>r.nombre_vecino,       extra:r=>r.motivo },
+      { tipo:"op_central",  emoji:"🏛️", label:"Op. Central",  color:"#1B5E20", lista:(operativosCentrales||[]).map(o=>({...o, folio:o.codigo, direccion:o.sector||o.departamento||""})),
+        nombre:r=>r.titulo, extra:r=>[r.descripcion, r.departamento, r.responsable_principal, (r.equipo||[]).join(" ")].join(" ") },
     ];
     for (const f of fuentes) {
       for (const r of (f.lista||[])) {
@@ -3401,7 +3403,7 @@ function BuscadorGlobal({ solicitudes, desmalezados, caminos, visitas, onSelecci
           onChange={e=>{ setQ(e.target.value); setAbierto(true); }}
           onFocus={()=>setAbierto(true)}
           onKeyDown={e=>{ if (e.key==="Escape") { setAbierto(false); e.target.blur(); } if (e.key==="Enter" && mostrados.length>0) elegir(mostrados[0]); }}
-          placeholder="Buscar en todo el sistema: nombre, RUT, dirección, teléfono o folio..."
+          placeholder="Buscar en todo el sistema: nombre, RUT, dirección, teléfono, folio u operativo..."
           style={{ flex:1, border:"none", outline:"none", padding:"11px 4px", fontSize:14, background:"transparent" }}
         />
         {q && <button onClick={()=>{ setQ(""); setAbierto(false); }} style={{ border:"none", background:"#EEE", borderRadius:"50%", width:22, height:22, cursor:"pointer", fontSize:13, lineHeight:1 }}>×</button>}
@@ -3544,8 +3546,8 @@ export default function App() {
       <main style={{ flex:1, overflow:"auto", display:"flex", flexDirection:"column" }}>
         <div style={{ padding:"12px 28px", background:"#FFF", borderBottom:"1px solid #E0E0E0", position:"relative", zIndex:1500 }}>
           <BuscadorGlobal
-            solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} visitas={visitas}
-            onSeleccionar={(res)=>setDetalleGlobal(res)}
+            solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} visitas={visitas} operativosCentrales={operativosCentrales}
+            onSeleccionar={(res)=>{ if (res.tipo==="op_central") setActiveView("op_central"); else setDetalleGlobal(res); }}
           />
         </div>
         {renderView()}
