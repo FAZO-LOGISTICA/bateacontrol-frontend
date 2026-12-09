@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { MapContainer, TileLayer, Marker, Circle, Popup, LayerGroup, Tooltip } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, Circle, Popup, LayerGroup, Tooltip, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 
@@ -3438,7 +3438,85 @@ function ModalCasoAseo({ caso, onClose, onGuardado }) {
   );
 }
 
-function ViewAseo() {
+// ── INGRESAR SOLICITUD DE ASEO EN OFICINA (vecino que la trae en papel) ───────
+function SelectorPuntoAseo({ punto, setPunto }) {
+  useMapEvents({ click(e) { setPunto([ +e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6) ]); } });
+  return punto ? <Marker position={punto} /> : null;
+}
+
+function ModalNuevaSolicitudAseo({ usuario, onClose, onGuardado }) {
+  const [tipo, setTipo] = useState("microbasural");
+  const [descripcion, setDescripcion] = useState("");
+  const [nombre, setNombre] = useState("");
+  const [telefono, setTelefono] = useState("");
+  const [correo, setCorreo] = useState("");
+  const [punto, setPunto] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const necesitaPunto = tipo !== "consulta";
+  const guardar = async () => {
+    setError("");
+    if (necesitaPunto && !punto) { setError("Marca la ubicación en el mapa (haz clic donde corresponde)."); return; }
+    if (!descripcion.trim()) { setError("Escribe una breve descripción de la solicitud."); return; }
+    setGuardando(true);
+    try {
+      const res = await fetch(`${API_URL}/api/aseo/casos`, {
+        method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ tipo, descripcion, lat: punto?punto[0]:null, lon: punto?punto[1]:null, nombre, telefono, correo, ingresado_por: usuario?.nombre || "oficina" })
+      });
+      const data = await res.json();
+      if (!res.ok) { setError(data.detail || "No se pudo registrar la solicitud"); setGuardando(false); return; }
+      alert(`✅ Solicitud registrada.\n\nFolio: ${data.folio}\n\nEntrégale este folio al vecino para que consulte el estado.`);
+      onGuardado();
+    } catch { setError("Error de conexión con el servidor"); setGuardando(false); }
+  };
+  return (
+    <Modal titulo="➕ Ingresar solicitud de aseo (oficina)" color={COLOR_ASEO} onClose={onClose}>
+      <div style={{ background:BG_ASEO, border:`1px solid ${COLOR_ASEO}33`, borderRadius:8, padding:"10px 14px", fontSize:13, color:"#00695C" }}>
+        Para cuando el vecino trae la solicitud en papel o la hace por teléfono. Queda guardada en AseoRuta con su folio, igual que las que ingresan los vecinos por internet.
+      </div>
+      <SeccionForm titulo="Tipo de solicitud" color={COLOR_ASEO}>
+        <select style={inp} value={tipo} onChange={e=>setTipo(e.target.value)}>
+          <option value="microbasural">🗑️ Microbasural / punto sucio</option>
+          <option value="no_paso_camion">🚛 No pasó el camión</option>
+          <option value="consulta">💬 Consulta</option>
+        </select>
+      </SeccionForm>
+      <SeccionForm titulo="Detalle de la solicitud" color={COLOR_ASEO}>
+        <Field label="Descripción (qué informa o pide el vecino)">
+          <textarea style={{ ...inp, minHeight:70, resize:"vertical" }} value={descripcion} onChange={e=>setDescripcion(e.target.value)} placeholder="Ej: Acumulación de basura en la esquina de calle ..." />
+        </Field>
+      </SeccionForm>
+      {necesitaPunto && (
+        <SeccionForm titulo="📍 Ubicación — haz clic en el mapa" color={COLOR_ASEO}>
+          <div style={{ height:260, borderRadius:10, overflow:"hidden", border:"1px solid #CFD8DC" }}>
+            <MapContainer center={[-33.12,-71.675]} zoom={14} style={{ height:"100%", width:"100%" }}>
+              <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" />
+              <SelectorPuntoAseo punto={punto} setPunto={setPunto} />
+            </MapContainer>
+          </div>
+          <div style={{ marginTop:8, fontSize:12, fontFamily:"monospace", color: punto?COLOR_ASEO:"#999" }}>
+            {punto ? `✅ ${punto[0]}, ${punto[1]}` : "Sin ubicación marcada — haz clic en el mapa"}
+          </div>
+        </SeccionForm>
+      )}
+      <SeccionForm titulo="Datos del vecino (opcional)" color={COLOR_ASEO}>
+        <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+          <Field label="Nombre"><input style={inp} value={nombre} onChange={e=>setNombre(e.target.value)} placeholder="Nombre del vecino" /></Field>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
+            <Field label="Teléfono"><input style={inp} value={telefono} onChange={e=>setTelefono(e.target.value)} placeholder="+56 9 ..." /></Field>
+            <Field label="Correo"><input style={inp} value={correo} onChange={e=>setCorreo(e.target.value)} placeholder="correo@ejemplo.cl" /></Field>
+          </div>
+          <div style={{ fontSize:12, color:"#888" }}>Si dejas el correo, el vecino recibe la confirmación con su folio por correo.</div>
+        </div>
+      </SeccionForm>
+      {error && <div style={{ fontSize:12, color:C.rojo }}>{error}</div>}
+      <BotonesModal onClose={onClose} onGuardar={guardar} guardando={guardando} subiendo={false} />
+    </Modal>
+  );
+}
+
+function ViewAseo({ usuario }) {
   const [casos, setCasos] = useState([]);
   const [resumen, setResumen] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -3447,6 +3525,7 @@ function ViewAseo() {
   const [tipo, setTipo] = useState("todos");
   const [busqueda, setBusqueda] = useState("");
   const [abierto, setAbierto] = useState(null);
+  const [nuevaSolicitud, setNuevaSolicitud] = useState(false);
   const cargar = useCallback(async () => {
     try {
       const [rC, rR] = await Promise.all([fetch(`${API_URL}/api/aseo/casos`), fetch(`${API_URL}/api/aseo/resumen`)]);
@@ -3477,6 +3556,7 @@ function ViewAseo() {
         <div style={{ display:"flex", gap:10 }}>
           <button onClick={()=>exportarListaExcel(filasExport(), columnasExport, `Reportes_Aseo_${fechaArchivo}.csv`)} style={{ background:"#E8F5E9", color:C.verde, border:`1px solid ${C.verde}33`, borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>📊 Excel</button>
           <button onClick={()=>exportarListaPDF(filasExport(), columnasExport, "Reportes Aseo — Laguna Verde", `Reportes_Aseo_${fechaArchivo}.pdf`)} style={{ background:"#FFEBEE", color:C.rojo, border:`1px solid ${C.rojo}33`, borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>📄 PDF</button>
+          <button onClick={()=>setNuevaSolicitud(true)} style={{ background:COLOR_ASEO, color:"#FFF", border:"none", borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:700, cursor:"pointer" }}>➕ Ingresar solicitud</button>
           <button onClick={()=>{ setLoading(true); cargar(); }} style={{ background:BG_ASEO, color:COLOR_ASEO, border:`1px solid ${COLOR_ASEO}33`, borderRadius:8, padding:"10px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>↻ Actualizar</button>
         </div>
       </div>
@@ -3524,6 +3604,7 @@ function ViewAseo() {
         />
       )}
       {abierto && <ModalCasoAseo caso={abierto} onClose={()=>setAbierto(null)} onGuardado={()=>{ setAbierto(null); cargar(); }} />}
+      {nuevaSolicitud && <ModalNuevaSolicitudAseo usuario={usuario} onClose={()=>setNuevaSolicitud(false)} onGuardado={()=>{ setNuevaSolicitud(false); setLoading(true); cargar(); }} />}
     </div>
   );
 }
@@ -3908,7 +3989,7 @@ export default function App() {
       case "op_central":   return <ViewOperativoCentral operativos={operativosCentrales} loading={loading} onRecargar={cargarDatos} />;
       case "mapa":         return <ViewMapa solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} />;
       case "alertas":      return <ViewAlertas solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} />;
-      case "aseo":         return <ViewAseo />;
+      case "aseo":         return <ViewAseo usuario={usuario} />;
       case "usuarios":     return usuario?.rol === "admin" ? <ViewUsuariosBC yo={usuario} /> : null;
       case "reportes":     return <ViewReportes solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} operativosCentrales={operativosCentrales} visitas={visitas} />;
       default: return <div style={{ padding:40, textAlign:"center", color:"#888" }}><div style={{ fontSize:48, marginBottom:16 }}>🚧</div><h2>Módulo en desarrollo</h2></div>;
