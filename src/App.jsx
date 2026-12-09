@@ -683,6 +683,7 @@ function Sidebar({ activeView, setActiveView, usuario, onSalir, onClave }) {
     { id:"alertas",      icon:"🔔", label:"Alertas"          },
     { id:"reportes",     icon:"📄", label:"Reportes"         },
     { id:"aseo",         icon:"♻️", label:"Reportes Aseo"    },
+    { id:"secretario",   icon:"🤖", label:"Asistente"        },
     ...(usuario?.rol === "admin" ? [{ id:"usuarios", icon:"👥", label:"Usuarios" }] : []),
   ];
   return (
@@ -3896,6 +3897,70 @@ function ViewUsuariosBC({ yo }) {
   );
 }
 // ── APP PRINCIPAL ─────────────────────────────────────────────────────────────
+function ViewSecretario() {
+  const [mensajes, setMensajes] = useState([]);
+  const [texto, setTexto] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [estado, setEstado] = useState(null);
+  useEffect(() => {
+    fetch(`${API_URL}/api/secretario/estado`).then(r=>r.json()).then(setEstado).catch(()=>setEstado({ ok:false }));
+  }, []);
+  const enviar = async () => {
+    const t = texto.trim();
+    if (!t || enviando) return;
+    const nuevos = [...mensajes, { rol:"user", contenido:t }];
+    setMensajes(nuevos); setTexto(""); setEnviando(true);
+    try {
+      const res = await fetch(`${API_URL}/api/secretario/chat`, {
+        method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ mensajes: nuevos })
+      });
+      const data = await res.json();
+      setMensajes([...nuevos, { rol:"assistant", contenido: res.ok ? (data.respuesta || "(sin respuesta)") : ("⚠️ " + (data.detail || "Error")) }]);
+    } catch { setMensajes([...nuevos, { rol:"assistant", contenido:"⚠️ Error de conexión con el servidor." }]); }
+    setEnviando(false);
+  };
+  const sugerencias = ["Resúmeme el día", "¿Qué casos de aseo llevan más días sin respuesta?", "¿Cuántas bateas hay pendientes?"];
+  return (
+    <div style={{ padding:28, maxWidth:840, margin:"0 auto", display:"flex", flexDirection:"column", height:"calc(100vh - 62px)" }}>
+      <h1 style={{ margin:"0 0 4px", fontSize:22, fontWeight:700, color:"#1A2A3A" }}>🤖 Asistente</h1>
+      <p style={{ margin:"0 0 12px", color:"#666", fontSize:14 }}>Tu secretario interno. Lee los datos del panel (solo lectura) y te ayuda a resumir, buscar y redactar. 100% local.</p>
+      {estado && !estado.ok && (
+        <div style={{ background:"#FFF3E0", border:"1px solid #FFE0B2", borderRadius:8, padding:"10px 14px", fontSize:13, color:C.naranja, marginBottom:12 }}>
+          ⚠️ El asistente local (Ollama) no responde. Enciéndelo en el equipo y baja el modelo para poder usarlo.
+        </div>
+      )}
+      {estado && estado.ok && !estado.instalado && (
+        <div style={{ background:"#FFF3E0", border:"1px solid #FFE0B2", borderRadius:8, padding:"10px 14px", fontSize:13, color:C.naranja, marginBottom:12 }}>
+          ⚠️ Ollama está encendido pero falta el modelo <b>{estado.modelo}</b>. Instálalo con: <code style={{ background:"#FFF", padding:"1px 6px", borderRadius:4 }}>ollama pull {estado.modelo}</code>
+        </div>
+      )}
+      <div style={{ flex:1, overflowY:"auto", background:"#F8FAFE", borderRadius:12, padding:16, display:"flex", flexDirection:"column", gap:10 }}>
+        {mensajes.length===0 && (
+          <div style={{ color:"#888", fontSize:14 }}>
+            Pregúntame algo. Por ejemplo:
+            <div style={{ display:"flex", flexWrap:"wrap", gap:8, marginTop:10 }}>
+              {sugerencias.map(sg => (
+                <button key={sg} onClick={()=>setTexto(sg)} style={{ border:"1px solid #BBDEFB", background:"#FFF", color:C.azul, borderRadius:20, padding:"6px 12px", fontSize:12, cursor:"pointer" }}>{sg}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {mensajes.map((m,i) => (
+          <div key={i} style={{ alignSelf: m.rol==="user"?"flex-end":"flex-start", maxWidth:"85%", background: m.rol==="user"?C.azul:"#FFF", color: m.rol==="user"?"#FFF":"#1A2A3A", border: m.rol==="user"?"none":"1px solid #E0E0E0", borderRadius:12, padding:"10px 14px", fontSize:14, whiteSpace:"pre-wrap", lineHeight:1.5 }}>
+            {m.contenido}
+          </div>
+        ))}
+        {enviando && <div style={{ alignSelf:"flex-start", color:"#888", fontSize:13 }}>⏳ Pensando…</div>}
+      </div>
+      <div style={{ display:"flex", gap:10, marginTop:12 }}>
+        <textarea value={texto} onChange={e=>setTexto(e.target.value)} onKeyDown={e=>{ if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }} placeholder="Escribe tu pregunta… (Enter envía, Shift+Enter nueva línea)" style={{ flex:1, padding:"10px 14px", borderRadius:10, border:"1px solid #DDD", fontSize:14, outline:"none", resize:"none", minHeight:46, fontFamily:"inherit" }} />
+        <button onClick={enviar} disabled={enviando} style={{ padding:"0 24px", borderRadius:10, border:"none", background:enviando?"#888":C.azul, color:"#FFF", fontSize:14, fontWeight:700, cursor:enviando?"not-allowed":"pointer" }}>Enviar</button>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [usuario, setUsuario] = useState(() => leerSesion()?.usuario || null);
   const [modalClave, setModalClave] = useState(false);
@@ -3990,6 +4055,7 @@ export default function App() {
       case "mapa":         return <ViewMapa solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} />;
       case "alertas":      return <ViewAlertas solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} />;
       case "aseo":         return <ViewAseo usuario={usuario} />;
+      case "secretario":   return <ViewSecretario />;
       case "usuarios":     return usuario?.rol === "admin" ? <ViewUsuariosBC yo={usuario} /> : null;
       case "reportes":     return <ViewReportes solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} operativosCentrales={operativosCentrales} visitas={visitas} />;
       default: return <div style={{ padding:40, textAlign:"center", color:"#888" }}><div style={{ fontSize:48, marginBottom:16 }}>🚧</div><h2>Módulo en desarrollo</h2></div>;
