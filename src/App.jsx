@@ -754,123 +754,113 @@ function TablaGenerica({ columnas, filas, total }) {
   );
 }
 // ── DASHBOARD — SOLO VISUALIZACIÓN ───────────────────────────────────────────
-function ViewDashboard({ kpis, stats }) {
+function ViewDashboard({ kpis, stats, setActiveView, solicitudes, desmalezados, caminos, visitas, aseoCasos, aseoResumen }) {
   const s = stats || {};
-  const b = s.bateas || {};
-  const d = s.desmalezados || {};
-  const c = s.caminos || {};
-  const oc = s.op_conjuntos || {};
+  const b = s.bateas || {}, d = s.desmalezados || {}, c = s.caminos || {};
   const oce = s.op_centrales || {};
-  const totalEmergencias = s.total_emergencias || 0;
-  const StatCard = ({ label, value, icon, color, bg, sub }) => (
-    <div style={{ background:"#FFF", borderRadius:12, padding:"16px 18px", borderLeft:`4px solid ${color}`, border:`1px solid #E8E8E8`, borderLeftWidth:4 }}>
+  const ar = aseoResumen || {};
+  const ir = (v) => setActiveView && setActiveView(v);
+
+  const bateasPend = (solicitudes || []).filter(x => x.estado === "pendiente");
+  const desPend = (desmalezados || []).filter(x => x.estado === "pendiente");
+  const camPend = (caminos || []).filter(x => x.estado === "pendiente");
+  const aseoPend = (aseoCasos || []).filter(x => x.estado === "pendiente");
+
+  const items = [];
+  bateasPend.forEach(x => items.push({ view:"bateas", icon:"🗑️", folio:x.folio, titulo:x.nombre_vecino||"Sin nombre", sub:x.direccion, dias:x.dias_pendiente||0, emerg:!!x.es_emergencia, color:C.azul }));
+  desPend.forEach(x => items.push({ view:"desmalezados", icon:"🌿", folio:x.folio, titulo:x.nombre_solicitante||"Registro", sub:x.direccion, dias:x.dias_pendiente||0, emerg:!!x.es_emergencia, color:C.verde }));
+  camPend.forEach(x => items.push({ view:"caminos", icon:"🛤️", folio:x.folio, titulo:x.nombre_solicitante||x.tipo_camino||"Camino", sub:x.direccion, dias:x.dias_pendiente||0, emerg:(!!x.es_emergencia)||x.prioridad==="urgente", color:C.naranja }));
+  aseoPend.forEach(x => items.push({ view:"aseo", icon:"♻️", folio:x.folio, titulo:x.tipo_texto||x.tipo, sub:x.sector||"Laguna Verde", dias:x.dias_pendiente||0, emerg:x.tipo==="denuncia_anonima", color:"#00796B" }));
+  items.sort((a2,b2) => (b2.emerg?1:0)-(a2.emerg?1:0) || (b2.dias||0)-(a2.dias||0));
+  const top = items.slice(0, 12);
+  const totalEmergencias = items.filter(x => x.emerg).length;
+
+  const Kpi = ({ label, value, icon, color, bg, sub, view }) => (
+    <div onClick={()=>view&&ir(view)} style={{ background:"#FFF", borderRadius:12, padding:"16px 18px", borderLeft:`4px solid ${color}`, border:"1px solid #E8E8E8", cursor:view?"pointer":"default" }}>
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:8 }}>
         <span style={{ fontSize:11, fontWeight:600, color:"#888", textTransform:"uppercase", letterSpacing:.5 }}>{label}</span>
         <span style={{ fontSize:22, background:bg, borderRadius:8, padding:"3px 7px" }}>{icon}</span>
       </div>
       <div style={{ fontSize:34, fontWeight:800, color, lineHeight:1 }}>{value ?? 0}</div>
-      {sub && <div style={{ fontSize:11, color:"#888", marginTop:4 }}>{sub}</div>}
+      {sub && <div style={{ fontSize:11, color:"#888", marginTop:4 }}>{sub}{view && <span style={{ color, fontWeight:700 }}> →</span>}</div>}
     </div>
   );
-  const MiniStat = ({ label, value, color }) => (
-    <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"7px 0", borderBottom:"1px solid #F5F5F5" }}>
-      <span style={{ fontSize:13, color:"#555" }}>{label}</span>
-      <span style={{ fontSize:15, fontWeight:700, color }}>{value ?? 0}</span>
-    </div>
-  );
-  const SeccionStats = ({ emoji, titulo, color, bg, children }) => (
-    <div style={{ background:"#FFF", borderRadius:12, border:"1px solid #E8E8E8", overflow:"hidden" }}>
-      <div style={{ padding:"11px 18px", background:bg, borderBottom:`2px solid ${color}`, display:"flex", alignItems:"center", gap:8 }}>
-        <span style={{ fontSize:17 }}>{emoji}</span>
-        <span style={{ fontSize:13, fontWeight:700, color }}>{titulo}</span>
+
+  const Modulo = ({ emoji, titulo, color, bg, view, filas }) => (
+    <div onClick={()=>ir(view)} style={{ background:"#FFF", borderRadius:12, border:"1px solid #E8E8E8", overflow:"hidden", cursor:"pointer" }}>
+      <div style={{ padding:"11px 18px", background:bg, borderBottom:`2px solid ${color}`, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+        <div style={{ display:"flex", alignItems:"center", gap:8 }}><span style={{ fontSize:17 }}>{emoji}</span><span style={{ fontSize:13, fontWeight:700, color }}>{titulo}</span></div>
+        <span style={{ fontSize:12, color, fontWeight:700 }}>Abrir →</span>
       </div>
-      <div style={{ padding:"8px 18px 14px" }}>{children}</div>
+      <div style={{ padding:"8px 18px 14px" }}>
+        {filas.map(([lab,val,col]) => (
+          <div key={lab} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"7px 0", borderBottom:"1px solid #F5F5F5" }}>
+            <span style={{ fontSize:13, color:"#555" }}>{lab}</span>
+            <span style={{ fontSize:15, fontWeight:700, color:col }}>{val ?? 0}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
+
   return (
     <div style={{ padding:28, background:C.fondo, minHeight:"100vh" }}>
-      <div style={{ marginBottom:24 }}>
-        <h1 style={{ margin:0, fontSize:22, fontWeight:700, color:"#1A2A3A" }}>Panel de Control Municipal</h1>
-        <p style={{ margin:"4px 0 0", color:"#666", fontSize:14 }}>
-          {new Date().toLocaleDateString("es-CL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}
-        </p>
+      <div style={{ marginBottom:20 }}>
+        <h1 style={{ margin:0, fontSize:22, fontWeight:700, color:"#1A2A3A" }}>🎯 Centro de Operaciones</h1>
+        <p style={{ margin:"4px 0 0", color:"#666", fontSize:14 }}>{new Date().toLocaleDateString("es-CL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</p>
       </div>
+
       {totalEmergencias > 0 && (
-        <div style={{ background:"#C62828", color:"#FFF", borderRadius:12, padding:"14px 20px", marginBottom:20, display:"flex", alignItems:"center", gap:14 }}>
+        <div onClick={()=>ir("alertas")} style={{ background:"#C62828", color:"#FFF", borderRadius:12, padding:"14px 20px", marginBottom:18, display:"flex", alignItems:"center", gap:14, cursor:"pointer" }}>
           <span style={{ fontSize:28 }}>🚨</span>
-          <div>
-            <div style={{ fontWeight:800, fontSize:16 }}>{totalEmergencias} solicitud(es) de EMERGENCIA pendiente(s)</div>
-            <div style={{ fontSize:12, opacity:.9 }}>Requieren atención inmediata — revisa Bateas, Desmalezados y Arreglo de Caminos.</div>
+          <div style={{ flex:1 }}>
+            <div style={{ fontWeight:800, fontSize:16 }}>{totalEmergencias} emergencia(s) pendiente(s)</div>
+            <div style={{ fontSize:12, opacity:.9 }}>Requieren atención inmediata · clic para ver todas →</div>
           </div>
         </div>
       )}
-      {/* Tarjetas grandes resumen */}
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:14, marginBottom:24 }}>
-        <StatCard label="Total Realizados" value={s.total_realizados} icon="✅" color="#1B5E20" bg="#E8F5E9" sub="Todos los servicios" />
-        <StatCard label="Bateas Asignadas" value={(b.instaladas||0)+(b.completadas||0)+(b.asignadas||0)} icon="🗑️" color={C.azul} bg={C.azulS} sub={`de ${b.total||0} solicitadas`} />
-        <StatCard label="Registros Este Mes" value={(b.este_mes||0)+(d.este_mes||0)+(c.este_mes||0)} icon="📅" color={C.morado} bg={C.moradoS} sub="Bateas+Desm.+Caminos" />
-        <StatCard label="Emergencias Activas" value={totalEmergencias} icon="🚨" color={C.rojo} bg={C.rojoS} sub="Prioridad inmediata" />
+
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:14, marginBottom:22 }}>
+        <Kpi label="Emergencias" value={totalEmergencias} icon="🚨" color={C.rojo} bg={C.rojoS} sub="Ver alertas" view="alertas" />
+        <Kpi label="Bateas pendientes" value={bateasPend.length} icon="🗑️" color={C.azul} bg={C.azulS} sub="Por asignar" view="bateas" />
+        <Kpi label="Aseo pendientes" value={ar.pendientes ?? aseoPend.length} icon="♻️" color="#00796B" bg="#E0F2F1" sub="Reportes vecinos" view="aseo" />
+        <Kpi label="Realizados" value={s.total_realizados} icon="✅" color="#1B5E20" bg="#E8F5E9" sub="Todos los servicios" />
       </div>
-      {/* Grid estadísticas por servicio */}
-      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16, marginBottom:24 }}>
-        <SeccionStats emoji="🗑️" titulo="Bateas Comunitarias" color={C.azul} bg={C.azulS}>
-          <MiniStat label="Total solicitudes" value={b.total} color={C.azul} />
-          <MiniStat label="Pendientes" value={b.pendientes} color="#999" />
-          <MiniStat label="Asignadas" value={b.asignadas} color={C.naranja} />
-          <MiniStat label="Instaladas / Completadas" value={(b.instaladas||0)+(b.completadas||0)} color={C.verde} />
-          <MiniStat label="Registradas este mes" value={b.este_mes} color={C.azul} />
-          <MiniStat label="🚨 Emergencias" value={b.emergencias} color={C.rojo} />
-        </SeccionStats>
-        <SeccionStats emoji="🌿" titulo="Desmalezados" color={C.verde} bg={C.verdeS}>
-          <MiniStat label="Total registrados" value={d.total} color={C.verde} />
-          <MiniStat label="Pendientes" value={d.pendientes} color="#999" />
-          <MiniStat label="Asignados" value={d.asignados} color={C.naranja} />
-          <MiniStat label="Completados" value={d.completados} color={C.verde} />
-          <MiniStat label="Registrados este mes" value={d.este_mes} color={C.verde} />
-          <MiniStat label="🚨 Emergencias" value={d.emergencias} color={C.rojo} />
-        </SeccionStats>
-        <SeccionStats emoji="🛤️" titulo="Arreglo de Caminos" color={C.naranja} bg={C.naranjaS}>
-          <MiniStat label="Total registrados" value={c.total} color={C.naranja} />
-          <MiniStat label="Pendientes" value={c.pendientes} color="#999" />
-          <MiniStat label="Asignados" value={c.asignados} color={C.azul} />
-          <MiniStat label="Completados" value={c.completados} color={C.verde} />
-          <MiniStat label="Registrados este mes" value={c.este_mes} color={C.naranja} />
-          <MiniStat label="🚨 Emergencias" value={c.emergencias} color={C.rojo} />
-        </SeccionStats>
-        <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
-          <SeccionStats emoji="🔧" titulo="Operativos Conjuntos" color={C.morado} bg={C.moradoS}>
-            <MiniStat label="Total creados" value={oc.total} color={C.morado} />
-            <MiniStat label="Planificados" value={oc.planificados} color={C.azul} />
-            <MiniStat label="Completados" value={oc.completados} color={C.verde} />
-            <MiniStat label="Este mes" value={oc.este_mes} color={C.morado} />
-          </SeccionStats>
-          <SeccionStats emoji="🏛️" titulo="Operativos Centrales" color="#1B5E20" bg="#E8F5E9">
-            <MiniStat label="Total registrados" value={oce.total} color="#1B5E20" />
-            <MiniStat label="En ejecución" value={oce.en_ejecucion} color={C.naranja} />
-            <MiniStat label="Completados" value={oce.completados} color={C.verde} />
-            <MiniStat label="Este mes" value={oce.este_mes} color="#1B5E20" />
-            <MiniStat label="🚨 Emergencias" value={oce.emergencias} color={C.rojo} />
-          </SeccionStats>
+
+      <div style={{ background:"#FFF", borderRadius:12, border:"1px solid #E8E8E8", marginBottom:22, overflow:"hidden" }}>
+        <div style={{ padding:"14px 20px", borderBottom:"1px solid #EEE", display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+          <h3 style={{ margin:0, fontSize:15, fontWeight:800, color:"#1A2A3A" }}>🔥 Qué necesita atención</h3>
+          <span style={{ fontSize:12, color:"#888" }}>{items.length} pendiente(s){items.length>top.length?` · mostrando ${top.length}`:""}</span>
         </div>
-      </div>
-      {/* Resumen ejecutivo */}
-      <div style={{ background:"#FFF", borderRadius:12, border:"1px solid #E8E8E8", padding:"18px 22px" }}>
-        <h3 style={{ margin:"0 0 14px", fontSize:14, fontWeight:700, color:"#333" }}>📊 Resumen Ejecutivo — A la fecha</h3>
-        <div style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:10 }}>
-          {[
-            { label:"Bateas asignadas",        value:(b.instaladas||0)+(b.completadas||0)+(b.asignadas||0), icon:"🗑️", color:C.azul },
-            { label:"Desmalezados realizados",  value:d.completados, icon:"🌿", color:C.verde },
-            { label:"Caminos arreglados",       value:c.completados, icon:"🛤️", color:C.naranja },
-            { label:"Op. Conjuntos realizados", value:oc.completados, icon:"🔧", color:C.morado },
-            { label:"Op. Centrales realizados", value:oce.completados, icon:"🏛️", color:"#1B5E20" },
-          ].map(item => (
-            <div key={item.label} style={{ textAlign:"center", padding:"14px 8px", background:C.fondo, borderRadius:10 }}>
-              <div style={{ fontSize:26 }}>{item.icon}</div>
-              <div style={{ fontSize:30, fontWeight:800, color:item.color, margin:"6px 0 4px" }}>{item.value ?? 0}</div>
-              <div style={{ fontSize:11, color:"#666", lineHeight:1.3 }}>{item.label}</div>
+        {top.length === 0 ? (
+          <div style={{ padding:30, textAlign:"center", color:"#888", fontSize:14 }}>✅ Nada urgente pendiente. ¡Al día!</div>
+        ) : top.map((it,i) => (
+          <div key={it.view+it.folio+i} onClick={()=>ir(it.view)} style={{ display:"flex", alignItems:"center", gap:12, padding:"11px 20px", borderBottom:"1px solid #F3F3F3", cursor:"pointer", background: it.emerg?"#FFF6F6":"#FFF" }}>
+            <span style={{ fontSize:20 }}>{it.icon}</span>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
+                <span style={{ fontFamily:"monospace", fontWeight:700, fontSize:12, color:it.color }}>{it.folio}</span>
+                <span style={{ fontSize:13, fontWeight:600 }}>{it.titulo}</span>
+                {it.emerg && <span style={{ background:"#C62828", color:"#FFF", fontSize:10, fontWeight:700, padding:"1px 7px", borderRadius:10 }}>🚨 EMERGENCIA</span>}
+              </div>
+              <div style={{ fontSize:12, color:"#777", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{it.sub||"—"}</div>
             </div>
-          ))}
-        </div>
+            <div style={{ textAlign:"right", whiteSpace:"nowrap" }}>
+              <div style={{ fontSize:16, fontWeight:800, color: it.dias>=20?C.rojo : it.dias>=7?C.naranja : "#999" }}>{it.dias}d</div>
+              <div style={{ fontSize:10, color:"#aaa" }}>esperando</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <h3 style={{ margin:"0 0 12px", fontSize:14, fontWeight:700, color:"#333" }}>📂 Resumen por servicio <span style={{ fontWeight:400, color:"#999", fontSize:12 }}>(clic para abrir)</span></h3>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(260px, 1fr))", gap:16 }}>
+        <Modulo emoji="🗑️" titulo="Bateas" color={C.azul} bg={C.azulS} view="bateas" filas={[["Pendientes",b.pendientes,C.naranja],["Asignadas",b.asignadas,C.azul],["Completadas",(b.instaladas||0)+(b.completadas||0),C.verde],["🚨 Emergencias",b.emergencias,C.rojo]]} />
+        <Modulo emoji="🌿" titulo="Desmalezados" color={C.verde} bg={C.verdeS} view="desmalezados" filas={[["Pendientes",d.pendientes,C.naranja],["Asignados",d.asignados,C.azul],["Completados",d.completados,C.verde],["🚨 Emergencias",d.emergencias,C.rojo]]} />
+        <Modulo emoji="🛤️" titulo="Arreglo Caminos" color={C.naranja} bg={C.naranjaS} view="caminos" filas={[["Pendientes",c.pendientes,C.naranja],["Asignados",c.asignados,C.azul],["Completados",c.completados,C.verde],["🚨 Emergencias",c.emergencias,C.rojo]]} />
+        <Modulo emoji="♻️" titulo="Reportes Aseo" color="#00796B" bg="#E0F2F1" view="aseo" filas={[["Pendientes",ar.pendientes,C.rojo],["En gestión",ar.en_curso,C.naranja],["Cerrados",ar.completados,C.verde],["🚨 Denuncias",ar.denuncias,C.morado]]} />
+        <Modulo emoji="🏛️" titulo="Op. Central" color="#1B5E20" bg="#E8F5E9" view="op_central" filas={[["Total",oce.total,"#1B5E20"],["En ejecución",oce.en_ejecucion,C.naranja],["Completados",oce.completados,C.verde],["🚨 Emergencias",oce.emergencias,C.rojo]]} />
+        <Modulo emoji="🧭" titulo="Visitas Técnicas" color={C.morado} bg={C.moradoS} view="visitas" filas={[["Total",(visitas||[]).length,C.morado],["Pendientes",(visitas||[]).filter(v=>v.estado==="pendiente").length,C.naranja]]} />
       </div>
     </div>
   );
@@ -3898,13 +3888,14 @@ function ViewUsuariosBC({ yo }) {
 }
 // ── APP PRINCIPAL ─────────────────────────────────────────────────────────────
 function ViewSecretario() {
-  const [mensajes, setMensajes] = useState([]);
+  const [mensajes, setMensajes] = useState(() => { try { return JSON.parse(sessionStorage.getItem("bc_chat") || "[]"); } catch { return []; } });
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [estado, setEstado] = useState(null);
   useEffect(() => {
     fetch(`${API_URL}/api/secretario/estado`).then(r=>r.json()).then(setEstado).catch(()=>setEstado({ ok:false }));
   }, []);
+  useEffect(() => { try { sessionStorage.setItem("bc_chat", JSON.stringify(mensajes)); } catch { /* lleno */ } }, [mensajes]);
   const enviar = async () => {
     const t = texto.trim();
     if (!t || enviando) return;
@@ -3923,7 +3914,10 @@ function ViewSecretario() {
   const sugerencias = ["Resúmeme el día", "¿Qué casos de aseo llevan más días sin respuesta?", "¿Cuántas bateas hay pendientes?"];
   return (
     <div style={{ padding:28, maxWidth:840, margin:"0 auto", display:"flex", flexDirection:"column", height:"calc(100vh - 62px)" }}>
-      <h1 style={{ margin:"0 0 4px", fontSize:22, fontWeight:700, color:"#1A2A3A" }}>🤖 Asistente</h1>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+        <h1 style={{ margin:"0 0 4px", fontSize:22, fontWeight:700, color:"#1A2A3A" }}>🤖 Asistente</h1>
+        {mensajes.length>0 && <button onClick={()=>{ setMensajes([]); try{ sessionStorage.removeItem("bc_chat"); }catch{} }} style={{ border:"1px solid #DDD", background:"#FFF", color:"#666", borderRadius:8, padding:"6px 12px", fontSize:12, cursor:"pointer" }}>🗑️ Limpiar</button>}
+      </div>
       <p style={{ margin:"0 0 12px", color:"#666", fontSize:14 }}>Tu secretario interno. Lee los datos del panel (solo lectura) y te ayuda a resumir, buscar y redactar. 100% local.</p>
       {estado && !estado.ok && (
         <div style={{ background:"#FFF3E0", border:"1px solid #FFE0B2", borderRadius:8, padding:"10px 14px", fontSize:13, color:C.naranja, marginBottom:12 }}>
@@ -3982,6 +3976,8 @@ export default function App() {
   const [operativosCentrales, setOperativosCentrales] = useState([]);
   const [kpis, setKpis] = useState({});
   const [stats, setStats] = useState({});
+  const [aseoCasos, setAseoCasos] = useState([]);
+  const [aseoResumen, setAseoResumen] = useState(null);
   const [loading, setLoading] = useState(true);
   const [modalActivo, setModalActivo] = useState(null);
   const [modalAsignar, setModalAsignar] = useState(false);
@@ -3990,7 +3986,7 @@ export default function App() {
   const [resultadoClustering, setResultadoClustering] = useState(null);
   const cargarDatos = useCallback(async () => {
     try {
-      const [rSol, rDes, rCam, rOpe, rKpi, rOC, rSt, rVis] = await Promise.all([
+      const [rSol, rDes, rCam, rOpe, rKpi, rOC, rSt, rVis, rAseoC, rAseoR] = await Promise.all([
         fetch(`${API_URL}/api/solicitudes`),
         fetch(`${API_URL}/api/desmalezados`),
         fetch(`${API_URL}/api/caminos`),
@@ -3999,6 +3995,8 @@ export default function App() {
         fetch(`${API_URL}/api/operativos-centrales`),
         fetch(`${API_URL}/api/estadisticas`),
         fetch(`${API_URL}/api/visitas`),
+        fetch(`${API_URL}/api/aseo/casos`),
+        fetch(`${API_URL}/api/aseo/resumen`),
       ]);
       if (rSol.ok) { const d=await rSol.json(); setSolicitudes(d.solicitudes||[]); }
       if (rVis.ok) { const d=await rVis.json(); setVisitas(d.visitas||[]); }
@@ -4008,6 +4006,8 @@ export default function App() {
       if (rKpi.ok) { const d=await rKpi.json(); setKpis(d); }
       if (rOC.ok)  { const d=await rOC.json();  setOperativosCentrales(d.operativos_centrales||[]); }
       if (rSt.ok)  { const d=await rSt.json();  setStats(d); }
+      if (rAseoC && rAseoC.ok) { const d=await rAseoC.json(); setAseoCasos(d.casos||[]); }
+      if (rAseoR && rAseoR.ok) { const d=await rAseoR.json(); setAseoResumen(d); }
     } catch(err) { console.error("Error:", err); }
     setLoading(false);
   }, []);
@@ -4045,7 +4045,7 @@ export default function App() {
   };
   const renderView = () => {
     switch(activeView) {
-      case "dashboard":    return <ViewDashboard kpis={kpis} stats={stats} />;
+      case "dashboard":    return <ViewDashboard kpis={kpis} stats={stats} setActiveView={setActiveView} solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} visitas={visitas} aseoCasos={aseoCasos} aseoResumen={aseoResumen} />;
       case "visitas":      return <ViewVisitas visitas={visitas} onNueva={()=>setModalActivo("visita")} loading={loading} onRecargar={cargarDatos} />;
       case "bateas":       return <ViewBateas solicitudes={solicitudes} onNueva={()=>setModalActivo("batea")} loading={loading} onAsignarBatea={handleAsignarBatea} clustering={clustering} onRecargar={cargarDatos} />;
       case "desmalezados": return <ViewDesmalezados desmalezados={desmalezados} onNuevo={()=>setModalActivo("desmalezado")} loading={loading} onRecargar={cargarDatos} />;
