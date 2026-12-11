@@ -3601,12 +3601,15 @@ function ViewAseo({ usuario }) {
 }
 // ── BOTONES DE ACCIÓN AGRUPADOS (Asignar / Editar / Realizada / Eliminar) ─────
 function BotonesAccion({ id, endpoint, estado, color, onAsignar, onEditar, onRecargar, labelAsignar="📋 Asignar" }) {
-  const handleRealizada = async () => {
-    if (!window.confirm("¿Marcar este registro como Realizada/Completada?")) return;
+  const [cerrando, setCerrando] = useState(false);
+  const handleCerrar = async (fotos_despues, observaciones) => {
     try {
-      const res = await fetch(`${API_URL}/api/${endpoint}/${id}/realizar`, { method:"PUT" });
+      const res = await fetch(`${API_URL}/api/${endpoint}/${id}/cerrar`, {
+        method:"PUT", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ fotos_despues, observaciones_cierre:observaciones })
+      });
       const data = await res.json();
-      if (res.ok) { alert("✅ "+data.mensaje); onRecargar(); }
+      if (res.ok) { alert("✅ "+(data.mensaje||"Marcado como realizada")); setCerrando(false); onRecargar(); }
       else alert("❌ "+(data.detail||"Error"));
     } catch { alert("❌ Error de conexión"); }
   };
@@ -3640,13 +3643,14 @@ function BotonesAccion({ id, endpoint, estado, color, onAsignar, onEditar, onRec
         ✏️ Editar
       </button>
       {/* Realizada — siempre visible */}
-      <button onClick={handleRealizada} style={{...btnBase, background:"#FFF", color:C.verde, border:`1px solid ${C.verde}`}}>
+      <button onClick={()=>setCerrando(true)} style={{...btnBase, background:"#FFF", color:C.verde, border:`1px solid ${C.verde}`}}>
         ✅ Realizada
       </button>
       {/* Eliminar — siempre visible */}
       <button onClick={handleEliminar} style={{...btnBase, background:"#FFF", color:C.rojo, border:`1px solid ${C.rojo}`}}>
         🗑️ Eliminar
       </button>
+      {cerrando && <ModalCierre titulo="✅ Marcar como realizada" color={color} onClose={()=>setCerrando(false)} onConfirmar={handleCerrar} />}
     </div>
   );
 }
