@@ -2209,35 +2209,45 @@ function ControlDibujo({ onCount }) {
     let destruido = false;
     let fg = null;
     const H = { "Content-Type": "application/json", "ngrok-skip-browser-warning": "true" };
+    const LS_KEY = "sig_dibujos_local";
+    const lsLeer = () => { try { return JSON.parse(localStorage.getItem(LS_KEY) || "[]"); } catch (e) { return []; } };
+    const lsEscribir = (a) => { try { localStorage.setItem(LS_KEY, JSON.stringify(a)); } catch (e) {} };
+    const lsUpsert = (d) => { const a = lsLeer().filter(x => x.id !== d.id); a.push(d); lsEscribir(a); };
+    const lsBorrar = (id) => lsEscribir(lsLeer().filter(x => x.id !== id));
+    const nuevoId = () => "loc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    const pintar = (d) => {
+      const capa = L.geoJSON({ type: "Feature", properties: {}, geometry: d.geometry }, {
+        style: { color: d.color || "#E53935", weight: 3, fillColor: d.color || "#E53935", fillOpacity: 0.25 },
+        pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 7, color: "#fff", weight: 2, fillColor: d.color || "#E53935", fillOpacity: 0.95 })
+      });
+      capa.eachLayer(l => { l._dibId = d.id; l.bindPopup(`<b>${d.nombre}</b><br><small>${d.categoria || ""}</small>`); fg.addLayer(l); });
+    };
     function contar() { if (fg && onCount) onCount(fg.getLayers().length); }
     async function cargarGuardados() {
+      const vistos = new Set();
+      lsLeer().forEach(d => { if (d.geometry) { pintar(d); vistos.add(d.id); } });
       try {
         const r = await fetch(`${API_URL}/api/sig/dibujos`, { headers: { "ngrok-skip-browser-warning": "true" } });
         const j = await r.json();
-        (j.dibujos || []).forEach(d => {
-          if (!d.geometry) return;
-          const capa = L.geoJSON({ type: "Feature", properties: {}, geometry: d.geometry }, {
-            style: { color: d.color || "#E53935", weight: 3, fillColor: d.color || "#E53935", fillOpacity: 0.25 },
-            pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 7, color: "#fff", weight: 2, fillColor: d.color || "#E53935", fillOpacity: 0.95 })
-          });
-          capa.eachLayer(l => {
-            l._dibId = d.id;
-            l.bindPopup(`<b>${d.nombre}</b><br><small>${d.categoria || ""}</small>`);
-            fg.addLayer(l);
-          });
-        });
-        contar();
+        (j.dibujos || []).forEach(d => { if (d.geometry && !vistos.has(d.id)) { pintar(d); lsUpsert(d); } });
       } catch (e) {}
+      contar();
     }
     async function guardarEdicion(layer) {
       if (!layer || !layer._dibId) return;
+      const gj = layer.toGeoJSON();
+      const a = lsLeer(); const d = a.find(x => x.id === layer._dibId);
+      if (d) { d.geometry = gj.geometry; lsEscribir(a); }
       try {
-        const gj = layer.toGeoJSON();
         await fetch(`${API_URL}/api/sig/dibujos/${layer._dibId}`, { method: "PUT", headers: H, body: JSON.stringify({ geometry: gj.geometry }) });
       } catch (e) {}
     }
     function init() {
-      if (destruido || !map.pm) return;
+      if (destruido) return;
+      if (!map.pm && window.L && window.L.PM && window.L.PM.Map) {
+        try { map.pm = new window.L.PM.Map(map); } catch (e) {}
+      }
+      if (!map.pm) return;
       fg = L.featureGroup().addTo(map);
       map.pm.setGlobalOptions({ layerGroup: fg });
       try { map.pm.setLang("es"); } catch (e) {}
@@ -2251,23 +2261,28 @@ function ControlDibujo({ onCount }) {
         const layer = e.layer;
         const nombre = window.prompt("Nombre del dibujo (ej: Cortafuego Sector 3):", "");
         if (!nombre) { try { fg.removeLayer(layer); map.removeLayer(layer); } catch (_) {} return; }
-        const categoria = window.prompt("Categoría (Cortafuegos / Sector incendio / Junta vecinos / Otros):", "Cortafuegos") || "Otros";
+        const categoria = window.prompt("Categoría / capa (ej: Cortafuegos, Cordón de eucaliptus, Fundo cortafuego, Junta vecinos, Otros):", "Cortafuegos") || "Otros";
         const gj = layer.toGeoJSON();
         const t = (gj.geometry.type || "").toLowerCase();
         const tipo = t.includes("polygon") ? "polygon" : t.includes("line") ? "line" : "point";
+        const id = nuevoId();
+        const d = { id, nombre, categoria, color: "#E53935", tipo, geometry: gj.geometry };
+        lsUpsert(d);
+        layer._dibId = id;
+        layer.bindPopup(`<b>${nombre}</b><br><small>${categoria}</small>`);
         try {
           const r = await fetch(`${API_URL}/api/sig/dibujos`, { method: "POST", headers: H, body: JSON.stringify({ nombre, categoria, color: "#E53935", tipo, geometry: gj.geometry }) });
           const j = await r.json();
-          if (j && j.success) {
+          if (j && j.success && j.dibujo && j.dibujo.id) {
+            const a = lsLeer().filter(x => x.id !== id); a.push({ ...d, id: j.dibujo.id }); lsEscribir(a);
             layer._dibId = j.dibujo.id;
-            layer.bindPopup(`<b>${nombre}</b><br><small>${categoria}</small>`);
-          } else { alert("No se pudo guardar el dibujo"); }
-        } catch (e2) { alert("No se pudo guardar el dibujo (sin conexión al servidor)"); }
+          }
+        } catch (e2) {}
         contar();
       });
       map.on("pm:remove", async (e) => {
         const id = e.layer && e.layer._dibId;
-        if (id) { try { await fetch(`${API_URL}/api/sig/dibujos/${id}`, { method: "DELETE", headers: { "ngrok-skip-browser-warning": "true" } }); } catch (_) {} }
+        if (id) { lsBorrar(id); try { await fetch(`${API_URL}/api/sig/dibujos/${id}`, { method: "DELETE", headers: { "ngrok-skip-browser-warning": "true" } }); } catch (_) {} }
         contar();
       });
       map.on("pm:update", (e) => guardarEdicion(e.layer));
