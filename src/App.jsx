@@ -2160,10 +2160,10 @@ function cargarGeoman() {
   _geomanPromise = new Promise((res, rej) => {
     const css = document.createElement("link");
     css.rel = "stylesheet";
-    css.href = "https://cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.18.3/dist/leaflet-geoman.css";
+    css.href = "/leaflet-geoman.css";
     document.head.appendChild(css);
     const sc = document.createElement("script");
-    sc.src = "https://cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.18.3/dist/leaflet-geoman.min.js";
+    sc.src = "/leaflet-geoman.min.js";
     sc.onload = () => res();
     sc.onerror = () => rej();
     document.body.appendChild(sc);
@@ -2171,7 +2171,7 @@ function cargarGeoman() {
   return _geomanPromise;
 }
 
-function CapaSIG({ meta }) {
+function CapaSIG({ meta, color }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     let vivo = true;
@@ -2182,16 +2182,17 @@ function CapaSIG({ meta }) {
     return () => { vivo = false; };
   }, [meta.archivo]);
   if (!data) return null;
+  const col = color || meta.color;
   const esLinea = meta.tipo.includes("Line");
   const esPunto = meta.tipo.includes("Point");
   const estilo = esLinea
-    ? { color: meta.color, weight: 2.5, opacity: 0.9 }
-    : { color: meta.color, weight: 1.5, fillColor: meta.color, fillOpacity: 0.2, opacity: 0.85 };
+    ? { color: col, weight: 2.5, opacity: 0.9 }
+    : { color: col, weight: 1.5, fillColor: col, fillOpacity: 0.2, opacity: 0.85 };
   return (
     <GeoJSON
       data={data}
       style={() => estilo}
-      pointToLayer={esPunto ? (f, latlng) => L.circleMarker(latlng, { radius: 6, color: "#fff", weight: 1.5, fillColor: meta.color, fillOpacity: 0.95 }) : undefined}
+      pointToLayer={esPunto ? (f, latlng) => L.circleMarker(latlng, { radius: 6, color: "#fff", weight: 1.5, fillColor: col, fillOpacity: 0.95 }) : undefined}
       onEachFeature={(f, layer) => {
         const pr = f.properties || {};
         const nom = pr.NOMBRE || pr.Name || pr.name || pr.nombre || pr.sector || pr.Nombre_Cer || pr.RefName || pr.Entity || "";
@@ -2299,6 +2300,9 @@ function ViewMapa({ solicitudes, desmalezados, caminos, operativos, visitas, ase
   ];
   const [opActivas, setOpActivas] = useState(() => new Set(CAPAS_OP.map(c => c.id)));
   const toggleOp = (id) => setOpActivas(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const [colores, setColores] = useState(() => { try { return JSON.parse(localStorage.getItem("sig_colores") || "{}"); } catch (e) { return {}; } });
+  const setColor = (id, val) => setColores(prev => { const n = { ...prev, [id]: val }; try { localStorage.setItem("sig_colores", JSON.stringify(n)); } catch (e) {} return n; });
+  const colEff = (c) => colores[c.id] || c.color;
   useEffect(() => {
     fetch(`${SIG_BASE}/capas.json`).then(r => r.json()).then(setManifest).catch(() => setManifest({ capas: [] }));
   }, []);
@@ -2348,11 +2352,13 @@ function ViewMapa({ solicitudes, desmalezados, caminos, operativos, visitas, ase
                 <div key={cat} style={{ marginTop: 6 }}>
                   <div style={{ padding: "4px 14px", fontSize: 11, fontWeight: 800, color: "#999", textTransform: "uppercase", letterSpacing: 0.5 }}>{cat}</div>
                   {grupos[cat].map(c => (
-                    <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 14px", fontSize: 12.5, cursor: "pointer" }}>
-                      <input type="checkbox" checked={activas.has(c.id)} onChange={() => toggle(c.id)} style={{ accentColor: c.color, width: 15, height: 15 }} />
-                      <span style={{ width: 11, height: 11, borderRadius: 3, background: c.color, flexShrink: 0, border: "1px solid rgba(0,0,0,0.15)" }} />
-                      <span style={{ color: "#333" }}>{c.nombre}</span>
-                    </label>
+                    <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 14px", fontSize: 12.5 }}>
+                      <input type="color" value={colEff(c)} onChange={e => setColor(c.id, e.target.value)} title="Cambiar color de la capa" style={{ width: 20, height: 20, padding: 0, border: "1px solid #ccc", borderRadius: 4, background: "none", cursor: "pointer", flexShrink: 0 }} />
+                      <label style={{ display: "flex", alignItems: "center", gap: 7, cursor: "pointer", flex: 1 }}>
+                        <input type="checkbox" checked={activas.has(c.id)} onChange={() => toggle(c.id)} style={{ accentColor: colEff(c), width: 15, height: 15 }} />
+                        <span style={{ color: "#333" }}>{c.nombre}</span>
+                      </label>
+                    </div>
                   ))}
                 </div>
               ))}
@@ -2362,7 +2368,7 @@ function ViewMapa({ solicitudes, desmalezados, caminos, operativos, visitas, ase
         </div>
         <MapContainer center={center} zoom={14} style={{ height: "100%", width: "100%" }}>
           <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-          {Array.from(activas).map(id => porId[id] ? <CapaSIG key={id} meta={porId[id]} /> : null)}
+          {Array.from(activas).map(id => { if (!porId[id]) return null; const col = colores[id] || porId[id].color; return <CapaSIG key={`${id}-${col}`} meta={porId[id]} color={col} />; })}
           {opActivas.has("op_bateas") && (<LayerGroup>
             {solC.map(s => (
               <Marker key={s.id} position={[parseFloat(s.latitud), parseFloat(s.longitud)]} icon={mkIcon("\uD83D\uDDD1\uFE0F", s.nivel_alerta === "critica" ? "#C62828" : "#1565C0")}>
