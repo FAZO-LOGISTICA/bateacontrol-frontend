@@ -2,6 +2,8 @@ import { useState, useCallback, useEffect } from "react";
 import { MapContainer, TileLayer, Marker, Circle, Popup, LayerGroup, Tooltip, useMapEvents, GeoJSON, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
+import "@geoman-io/leaflet-geoman-free";
+import "@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css";
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -2151,25 +2153,7 @@ function ViewOperativos({ operativos, solicitudes, desmalezados, loading, onReca
 }
 // ============ MAPA SIG: capas territoriales + dibujo ============
 const SIG_BASE = "";
-let _geomanPromise = null;
-function cargarGeoman() {
-  if (typeof window === "undefined") return Promise.reject();
-  window.L = window.L || L;
-  if (window.L.PM) return Promise.resolve();
-  if (_geomanPromise) return _geomanPromise;
-  _geomanPromise = new Promise((res, rej) => {
-    const css = document.createElement("link");
-    css.rel = "stylesheet";
-    css.href = "/leaflet-geoman.css";
-    document.head.appendChild(css);
-    const sc = document.createElement("script");
-    sc.src = "/leaflet-geoman.min.js";
-    sc.onload = () => res();
-    sc.onerror = () => rej();
-    document.body.appendChild(sc);
-  });
-  return _geomanPromise;
-}
+function cargarGeoman() { return Promise.resolve(); }
 
 function CapaSIG({ meta, color }) {
   const [data, setData] = useState(null);
