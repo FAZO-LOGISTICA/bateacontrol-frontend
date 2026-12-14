@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { MapContainer, TileLayer, Marker, Circle, Popup, LayerGroup, Tooltip, useMapEvents } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, Circle, Popup, LayerGroup, Tooltip, useMapEvents, GeoJSON, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 
@@ -2149,101 +2149,320 @@ function ViewOperativos({ operativos, solicitudes, desmalezados, loading, onReca
     </div>
   );
 }
-function ViewMapa({ solicitudes, desmalezados, caminos, operativos }) {
-  const center = [-33.0458, -71.6197];
-  const mkIcon = (emoji, color, size=28) => L.divIcon({
-    className:"",
-    html:`<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:3px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;font-size:${Math.round(size*0.45)}px;">${emoji}</div>`,
-    iconSize:[size,size], iconAnchor:[size/2,size/2]
+// ============ MAPA SIG: capas territoriales + dibujo ============
+const SIG_BASE = "/sig";
+let _geomanPromise = null;
+function cargarGeoman() {
+  if (typeof window === "undefined") return Promise.reject();
+  window.L = window.L || L;
+  if (window.L.PM) return Promise.resolve();
+  if (_geomanPromise) return _geomanPromise;
+  _geomanPromise = new Promise((res, rej) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "https://cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.18.3/dist/leaflet-geoman.css";
+    document.head.appendChild(css);
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.18.3/dist/leaflet-geoman.min.js";
+    sc.onload = () => res();
+    sc.onerror = () => rej();
+    document.body.appendChild(sc);
   });
-  const solC = solicitudes.filter(s=>s.latitud&&s.longitud&&!isNaN(parseFloat(s.latitud)));
-  const desC = desmalezados.filter(d=>d.latitud&&d.longitud&&!isNaN(parseFloat(d.latitud)));
-  const camC = caminos.filter(c=>c.latitud&&c.longitud&&!isNaN(parseFloat(c.latitud)));
+  return _geomanPromise;
+}
+
+function CapaSIG({ meta }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    fetch(`${SIG_BASE}/${meta.archivo}`)
+      .then(r => r.json())
+      .then(d => { if (vivo) setData(d); })
+      .catch(() => {});
+    return () => { vivo = false; };
+  }, [meta.archivo]);
+  if (!data) return null;
+  const esLinea = meta.tipo.includes("Line");
+  const esPunto = meta.tipo.includes("Point");
+  const estilo = esLinea
+    ? { color: meta.color, weight: 2.5, opacity: 0.9 }
+    : { color: meta.color, weight: 1.5, fillColor: meta.color, fillOpacity: 0.2, opacity: 0.85 };
   return (
-    <div style={{ height:"100%", display:"flex", flexDirection:"column" }}>
-      <div style={{ padding:"18px 28px 12px", background:"#FFF", borderBottom:"1px solid #E0E0E0" }}>
-        <h1 style={{ margin:0, fontSize:20, fontWeight:700 }}>Mapa Operacional</h1>
-        <div style={{ display:"flex", gap:16, marginTop:10, flexWrap:"wrap" }}>
-          {[["#C62828","🗑️ Batea crítica"],["#1565C0","🗑️ Batea normal"],["#2E7D32","🌿 Desmalezado"],["#E65100","🛤️ Camino"],["#6A1B9A","🔧 Op. Conjunto"]].map(([color,label])=>(
-            <div key={label} style={{ display:"flex", alignItems:"center", gap:6 }}>
-              <div style={{ width:12, height:12, borderRadius:"50%", background:color }} />
-              <span style={{ fontSize:12, color:"#555" }}>{label}</span>
-            </div>
-          ))}
-        </div>
+    <GeoJSON
+      data={data}
+      style={() => estilo}
+      pointToLayer={esPunto ? (f, latlng) => L.circleMarker(latlng, { radius: 6, color: "#fff", weight: 1.5, fillColor: meta.color, fillOpacity: 0.95 }) : undefined}
+      onEachFeature={(f, layer) => {
+        const pr = f.properties || {};
+        const nom = pr.NOMBRE || pr.Name || pr.name || pr.nombre || pr.sector || pr.Nombre_Cer || pr.RefName || pr.Entity || "";
+        layer.bindTooltip(String(nom || meta.nombre), { sticky: true });
+      }}
+    />
+  );
+}
+
+function ControlDibujo({ onCount }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map) return;
+    let destruido = false;
+    let fg = null;
+    const H = { "Content-Type": "application/json", "ngrok-skip-browser-warning": "true" };
+    function contar() { if (fg && onCount) onCount(fg.getLayers().length); }
+    async function cargarGuardados() {
+      try {
+        const r = await fetch(`${API_URL}/api/sig/dibujos`, { headers: { "ngrok-skip-browser-warning": "true" } });
+        const j = await r.json();
+        (j.dibujos || []).forEach(d => {
+          if (!d.geometry) return;
+          const capa = L.geoJSON({ type: "Feature", properties: {}, geometry: d.geometry }, {
+            style: { color: d.color || "#E53935", weight: 3, fillColor: d.color || "#E53935", fillOpacity: 0.25 },
+            pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 7, color: "#fff", weight: 2, fillColor: d.color || "#E53935", fillOpacity: 0.95 })
+          });
+          capa.eachLayer(l => {
+            l._dibId = d.id;
+            l.bindPopup(`<b>${d.nombre}</b><br><small>${d.categoria || ""}</small>`);
+            fg.addLayer(l);
+          });
+        });
+        contar();
+      } catch (e) {}
+    }
+    async function guardarEdicion(layer) {
+      if (!layer || !layer._dibId) return;
+      try {
+        const gj = layer.toGeoJSON();
+        await fetch(`${API_URL}/api/sig/dibujos/${layer._dibId}`, { method: "PUT", headers: H, body: JSON.stringify({ geometry: gj.geometry }) });
+      } catch (e) {}
+    }
+    function init() {
+      if (destruido || !map.pm) return;
+      fg = L.featureGroup().addTo(map);
+      map.pm.setGlobalOptions({ layerGroup: fg });
+      try { map.pm.setLang("es"); } catch (e) {}
+      map.pm.addControls({
+        position: "topright",
+        drawMarker: true, drawPolyline: true, drawPolygon: true, drawRectangle: true,
+        drawCircle: false, drawCircleMarker: false, drawText: false,
+        editMode: true, dragMode: true, removalMode: true, cutPolygon: false, rotateMode: false
+      });
+      map.on("pm:create", async (e) => {
+        const layer = e.layer;
+        const nombre = window.prompt("Nombre del dibujo (ej: Cortafuego Sector 3):", "");
+        if (!nombre) { try { fg.removeLayer(layer); map.removeLayer(layer); } catch (_) {} return; }
+        const categoria = window.prompt("Categoría (Cortafuegos / Sector incendio / Junta vecinos / Otros):", "Cortafuegos") || "Otros";
+        const gj = layer.toGeoJSON();
+        const t = (gj.geometry.type || "").toLowerCase();
+        const tipo = t.includes("polygon") ? "polygon" : t.includes("line") ? "line" : "point";
+        try {
+          const r = await fetch(`${API_URL}/api/sig/dibujos`, { method: "POST", headers: H, body: JSON.stringify({ nombre, categoria, color: "#E53935", tipo, geometry: gj.geometry }) });
+          const j = await r.json();
+          if (j && j.success) {
+            layer._dibId = j.dibujo.id;
+            layer.bindPopup(`<b>${nombre}</b><br><small>${categoria}</small>`);
+          } else { alert("No se pudo guardar el dibujo"); }
+        } catch (e2) { alert("No se pudo guardar el dibujo (sin conexión al servidor)"); }
+        contar();
+      });
+      map.on("pm:remove", async (e) => {
+        const id = e.layer && e.layer._dibId;
+        if (id) { try { await fetch(`${API_URL}/api/sig/dibujos/${id}`, { method: "DELETE", headers: { "ngrok-skip-browser-warning": "true" } }); } catch (_) {} }
+        contar();
+      });
+      map.on("pm:update", (e) => guardarEdicion(e.layer));
+      map.on("pm:dragend", (e) => guardarEdicion(e.layer));
+      cargarGuardados();
+    }
+    cargarGeoman().then(init).catch(() => {});
+    return () => {
+      destruido = true;
+      try { if (map.pm) map.pm.removeControls(); } catch (_) {}
+      try { if (fg) map.removeLayer(fg); } catch (_) {}
+    };
+  }, [map]);
+  return null;
+}
+
+function ViewMapa({ solicitudes, desmalezados, caminos, operativos, visitas, aseoCasos }) {
+  const center = [-33.106, -71.668];
+  const [manifest, setManifest] = useState(null);
+  const [activas, setActivas] = useState(() => new Set());
+  const [abierto, setAbierto] = useState(true);
+  const [nDibujos, setNDibujos] = useState(0);
+  const CAPAS_OP = [
+    { id: "op_bateas", nombre: "Bateas", color: "#1565C0", emoji: "\uD83D\uDDD1\uFE0F" },
+    { id: "op_aseo", nombre: "Aseo (denuncias)", color: "#00838F", emoji: "\u267B\uFE0F" },
+    { id: "op_desmalezados", nombre: "Desmalezados", color: "#2E7D32", emoji: "\uD83C\uDF3F" },
+    { id: "op_caminos", nombre: "Caminos", color: "#E65100", emoji: "\uD83D\uDEE4\uFE0F" },
+    { id: "op_visitas", nombre: "Visitas t\u00e9cnicas", color: "#5E35B1", emoji: "\uD83E\uDDED" },
+    { id: "op_operativos", nombre: "Operativos conjuntos", color: "#6A1B9A", emoji: "\uD83D\uDD27" },
+  ];
+  const [opActivas, setOpActivas] = useState(() => new Set(CAPAS_OP.map(c => c.id)));
+  const toggleOp = (id) => setOpActivas(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  useEffect(() => {
+    fetch(`${SIG_BASE}/capas.json`).then(r => r.json()).then(setManifest).catch(() => setManifest({ capas: [] }));
+  }, []);
+  const toggle = (id) => setActivas(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const capas = (manifest && manifest.capas) || [];
+  const porId = {}; capas.forEach(c => { porId[c.id] = c; });
+  const grupos = {}; capas.forEach(c => { (grupos[c.categoria] = grupos[c.categoria] || []).push(c); });
+  const ordenCat = ["Base", "Riesgos", "Agua", "Áreas protegidas"];
+  const cats = Object.keys(grupos).sort((a, b) => ((ordenCat.indexOf(a) + 1) || 99) - ((ordenCat.indexOf(b) + 1) || 99));
+
+  const mkIcon = (emoji, color, size = 28) => L.divIcon({
+    className: "",
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:3px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;font-size:${Math.round(size * 0.45)}px;">${emoji}</div>`,
+    iconSize: [size, size], iconAnchor: [size / 2, size / 2]
+  });
+  const solC = solicitudes.filter(s => s.latitud && s.longitud && !isNaN(parseFloat(s.latitud)));
+  const desC = desmalezados.filter(d => d.latitud && d.longitud && !isNaN(parseFloat(d.latitud)));
+  const camC = caminos.filter(c => c.latitud && c.longitud && !isNaN(parseFloat(c.latitud)));
+  const visC = (visitas || []).filter(v => v.latitud && v.longitud && !isNaN(parseFloat(v.latitud)));
+  const aseoC = (aseoCasos || []).filter(a => a.latitud && a.longitud && !isNaN(parseFloat(a.latitud)));
+  return (
+    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+      <div style={{ padding: "14px 28px 12px", background: "#FFF", borderBottom: "1px solid #E0E0E0" }}>
+        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>🗺️ Mapa SIG — Laguna Verde</h1>
+        <div style={{ fontSize: 12, color: "#777", marginTop: 4 }}>Capas territoriales + dibujo de cortafuegos, sectores y más. Para dibujar usa la barra de herramientas (arriba a la derecha del mapa){nDibujos > 0 ? ` · ${nDibujos} dibujo(s) guardado(s)` : ""}.</div>
       </div>
-      <div style={{ flex:1, minHeight:500 }}>
-        <MapContainer center={center} zoom={15} style={{ height:"100%", width:"100%" }}>
+      <div style={{ flex: 1, minHeight: 500, position: "relative" }}>
+        <div style={{ position: "absolute", top: 12, left: 12, zIndex: 1000, width: 254, maxHeight: "calc(100% - 24px)", display: "flex", flexDirection: "column", background: "#FFF", borderRadius: 12, boxShadow: "0 4px 16px rgba(0,0,0,0.18)", overflow: "hidden" }}>
+          <div onClick={() => setAbierto(a => !a)} style={{ padding: "11px 14px", background: C.verde, color: "#FFF", fontWeight: 700, fontSize: 14, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>📑 Capas{activas.size > 0 ? ` (${activas.size})` : ""}</span>
+            <span>{abierto ? "▾" : "▸"}</span>
+          </div>
+          {abierto && (
+            <div style={{ overflowY: "auto", padding: "6px 2px 10px" }}>
+              <div style={{ marginTop: 6 }}>
+                <div style={{ padding: "4px 14px", fontSize: 11, fontWeight: 800, color: "#999", textTransform: "uppercase", letterSpacing: 0.5 }}>Operacional</div>
+                {CAPAS_OP.map(c => (
+                  <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 14px", fontSize: 12.5, cursor: "pointer" }}>
+                    <input type="checkbox" checked={opActivas.has(c.id)} onChange={() => toggleOp(c.id)} style={{ accentColor: c.color, width: 15, height: 15 }} />
+                    <span style={{ width: 16, textAlign: "center" }}>{c.emoji}</span>
+                    <span style={{ color: "#333" }}>{c.nombre}</span>
+                  </label>
+                ))}
+              </div>
+              {capas.length === 0 && <div style={{ padding: 14, fontSize: 12, color: "#999" }}>Cargando capas…</div>}
+              {cats.map(cat => (
+                <div key={cat} style={{ marginTop: 6 }}>
+                  <div style={{ padding: "4px 14px", fontSize: 11, fontWeight: 800, color: "#999", textTransform: "uppercase", letterSpacing: 0.5 }}>{cat}</div>
+                  {grupos[cat].map(c => (
+                    <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 14px", fontSize: 12.5, cursor: "pointer" }}>
+                      <input type="checkbox" checked={activas.has(c.id)} onChange={() => toggle(c.id)} style={{ accentColor: c.color, width: 15, height: 15 }} />
+                      <span style={{ width: 11, height: 11, borderRadius: 3, background: c.color, flexShrink: 0, border: "1px solid rgba(0,0,0,0.15)" }} />
+                      <span style={{ color: "#333" }}>{c.nombre}</span>
+                    </label>
+                  ))}
+                </div>
+              ))}
+              {activas.size > 0 && <div onClick={() => setActivas(new Set())} style={{ margin: "8px 14px 2px", fontSize: 11.5, color: C.rojo, cursor: "pointer", textAlign: "right" }}>Apagar todas</div>}
+            </div>
+          )}
+        </div>
+        <MapContainer center={center} zoom={14} style={{ height: "100%", width: "100%" }}>
           <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-          <LayerGroup>
-            {solC.map(s=>(
-              <Marker key={s.id} position={[parseFloat(s.latitud),parseFloat(s.longitud)]} icon={mkIcon("🗑️",s.nivel_alerta==="critica"?"#C62828":"#1565C0")}>
+          {Array.from(activas).map(id => porId[id] ? <CapaSIG key={id} meta={porId[id]} /> : null)}
+          {opActivas.has("op_bateas") && (<LayerGroup>
+            {solC.map(s => (
+              <Marker key={s.id} position={[parseFloat(s.latitud), parseFloat(s.longitud)]} icon={mkIcon("\uD83D\uDDD1\uFE0F", s.nivel_alerta === "critica" ? "#C62828" : "#1565C0")}>
                 <Popup>
-                  <div style={{ minWidth:200, fontFamily:"sans-serif" }}>
-                    <div style={{ fontWeight:700, fontSize:14 }}>{s.nombre_vecino}</div>
-                    <div style={{ fontSize:12, color:"#666" }}>{s.direccion}</div>
-                    {s.foto_url && <img src={s.foto_url} alt="foto" style={{ width:"100%", borderRadius:6, margin:"6px 0", maxHeight:100, objectFit:"cover" }} />}
-                    <div style={{ display:"flex", gap:6, margin:"6px 0" }}><Badge estado={s.estado} small /><Badge alerta={s.nivel_alerta} small /></div>
-                    <div style={{ fontSize:11, color:"#888" }}>{s.folio} · {s.dias_pendiente} días</div>
+                  <div style={{ minWidth: 200, fontFamily: "sans-serif" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{s.nombre_vecino}</div>
+                    <div style={{ fontSize: 12, color: "#666" }}>{s.direccion}</div>
+                    {s.foto_url && <img src={s.foto_url} alt="foto" style={{ width: "100%", borderRadius: 6, margin: "6px 0", maxHeight: 100, objectFit: "cover" }} />}
+                    <div style={{ display: "flex", gap: 6, margin: "6px 0" }}><Badge estado={s.estado} small /><Badge alerta={s.nivel_alerta} small /></div>
+                    <div style={{ fontSize: 11, color: "#888" }}>{s.folio} \u00b7 {s.dias_pendiente} d\u00edas</div>
                   </div>
                 </Popup>
                 <Tooltip>{s.nombre_vecino}</Tooltip>
               </Marker>
             ))}
-          </LayerGroup>
-          <LayerGroup>
-            {desC.map(d=>(
-              <Marker key={d.id} position={[parseFloat(d.latitud),parseFloat(d.longitud)]} icon={mkIcon("🌿","#2E7D32")}>
+          </LayerGroup>)}
+          {opActivas.has("op_aseo") && (<LayerGroup>
+            {aseoC.map(a => (
+              <Marker key={`aseo-${a.id}`} position={[parseFloat(a.latitud), parseFloat(a.longitud)]} icon={mkIcon("\u267B\uFE0F", "#00838F")}>
                 <Popup>
-                  <div style={{ minWidth:200, fontFamily:"sans-serif" }}>
-                    <div style={{ fontWeight:700, fontSize:14, color:C.verde }}>🌿 {d.folio}</div>
-                    <div style={{ fontSize:12 }}>{d.direccion}</div>
-                    {d.foto_antes && <img src={d.foto_antes} alt="antes" style={{ width:"100%", borderRadius:6, margin:"6px 0", maxHeight:80, objectFit:"cover" }} />}
+                  <div style={{ minWidth: 200, fontFamily: "sans-serif" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: "#00838F" }}>\u267B\uFE0F {a.folio}</div>
+                    <div style={{ fontSize: 12 }}>{a.tipo_texto || a.tipo}</div>
+                    {a.sector && <div style={{ fontSize: 12, color: "#666" }}>{a.sector}</div>}
+                    {a.descripcion && <div style={{ fontSize: 12, margin: "4px 0", color: "#555" }}>{a.descripcion}</div>}
+                    {a.fotos && a.fotos[0] && <img src={a.fotos[0]} alt="foto" style={{ width: "100%", borderRadius: 6, margin: "6px 0", maxHeight: 90, objectFit: "cover" }} />}
+                    <div style={{ fontSize: 11, color: "#888" }}>{a.estado_texto || a.estado}</div>
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
+          </LayerGroup>)}
+          {opActivas.has("op_desmalezados") && (<LayerGroup>
+            {desC.map(d => (
+              <Marker key={d.id} position={[parseFloat(d.latitud), parseFloat(d.longitud)]} icon={mkIcon("\uD83C\uDF3F", "#2E7D32")}>
+                <Popup>
+                  <div style={{ minWidth: 200, fontFamily: "sans-serif" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: C.verde }}>\uD83C\uDF3F {d.folio}</div>
+                    <div style={{ fontSize: 12 }}>{d.direccion}</div>
+                    {d.foto_antes && <img src={d.foto_antes} alt="antes" style={{ width: "100%", borderRadius: 6, margin: "6px 0", maxHeight: 80, objectFit: "cover" }} />}
                     <Badge estado={d.estado} small />
                   </div>
                 </Popup>
               </Marker>
             ))}
-          </LayerGroup>
-          <LayerGroup>
-            {camC.map(c=>(
-              <Marker key={c.id} position={[parseFloat(c.latitud),parseFloat(c.longitud)]} icon={mkIcon("🛤️","#E65100")}>
+          </LayerGroup>)}
+          {opActivas.has("op_caminos") && (<LayerGroup>
+            {camC.map(c => (
+              <Marker key={c.id} position={[parseFloat(c.latitud), parseFloat(c.longitud)]} icon={mkIcon("\uD83D\uDEE4\uFE0F", "#E65100")}>
                 <Popup>
-                  <div style={{ minWidth:200, fontFamily:"sans-serif" }}>
-                    <div style={{ fontWeight:700, fontSize:14, color:C.naranja }}>🛤️ {c.folio}</div>
-                    <div style={{ fontSize:12 }}>{c.direccion} — {c.tipo_camino}</div>
-                    {c.foto_antes && <img src={c.foto_antes} alt="antes" style={{ width:"100%", borderRadius:6, margin:"6px 0", maxHeight:80, objectFit:"cover" }} />}
-                    <div style={{ fontSize:12, marginTop:4 }}>Prioridad: <strong>{c.prioridad}</strong></div>
+                  <div style={{ minWidth: 200, fontFamily: "sans-serif" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: C.naranja }}>\uD83D\uDEE4\uFE0F {c.folio}</div>
+                    <div style={{ fontSize: 12 }}>{c.direccion} \u2014 {c.tipo_camino}</div>
+                    {c.foto_antes && <img src={c.foto_antes} alt="antes" style={{ width: "100%", borderRadius: 6, margin: "6px 0", maxHeight: 80, objectFit: "cover" }} />}
+                    <div style={{ fontSize: 12, marginTop: 4 }}>Prioridad: <strong>{c.prioridad}</strong></div>
                   </div>
                 </Popup>
               </Marker>
             ))}
-          </LayerGroup>
-          <LayerGroup>
-            {operativos.filter(o=>o.centroide_lat&&o.centroide_lon).map(o=>(
-              <Marker key={o.id} position={[o.centroide_lat,o.centroide_lon]} icon={mkIcon("🔧","#6A1B9A",34)}>
+          </LayerGroup>)}
+          {opActivas.has("op_visitas") && (<LayerGroup>
+            {visC.map(v => (
+              <Marker key={`vis-${v.id}`} position={[parseFloat(v.latitud), parseFloat(v.longitud)]} icon={mkIcon("\uD83E\uDDED", "#5E35B1")}>
                 <Popup>
-                  <div style={{ minWidth:200, fontFamily:"sans-serif" }}>
-                    <div style={{ fontWeight:700, fontSize:14, color:C.morado }}>🔧 {o.codigo}</div>
-                    <div style={{ fontSize:12 }}>Batea: {o.numero_batea}</div>
-                    <div style={{ fontSize:12 }}>Vecino: {o.nombre_vecino}</div>
+                  <div style={{ minWidth: 200, fontFamily: "sans-serif" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: "#5E35B1" }}>\uD83E\uDDED {v.folio}</div>
+                    <div style={{ fontSize: 12 }}>{v.direccion}</div>
+                    <Badge estado={v.estado} small />
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
+          </LayerGroup>)}
+          {opActivas.has("op_operativos") && (<LayerGroup>
+            {operativos.filter(o => o.centroide_lat && o.centroide_lon).map(o => (
+              <Marker key={o.id} position={[o.centroide_lat, o.centroide_lon]} icon={mkIcon("\uD83D\uDD27", "#6A1B9A", 34)}>
+                <Popup>
+                  <div style={{ minWidth: 200, fontFamily: "sans-serif" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: C.morado }}>\uD83D\uDD27 {o.codigo}</div>
+                    <div style={{ fontSize: 12 }}>Batea: {o.numero_batea}</div>
+                    <div style={{ fontSize: 12 }}>Vecino: {o.nombre_vecino}</div>
                     <Badge estado={o.estado} small />
                   </div>
                 </Popup>
               </Marker>
             ))}
-          </LayerGroup>
-          <LayerGroup>
-            {solC.filter(s=>s.estado==="pendiente").map(s=>(
-              <Circle key={`c-${s.id}`} center={[parseFloat(s.latitud),parseFloat(s.longitud)]} radius={100}
-                pathOptions={{ color:s.nivel_alerta==="critica"?"#C62828":"#1565C0", fillOpacity:0.05, weight:1, dashArray:"6 4" }} />
+          </LayerGroup>)}
+          {opActivas.has("op_bateas") && (<LayerGroup>
+            {solC.filter(s => s.estado === "pendiente").map(s => (
+              <Circle key={`c-${s.id}`} center={[parseFloat(s.latitud), parseFloat(s.longitud)]} radius={100}
+                pathOptions={{ color: s.nivel_alerta === "critica" ? "#C62828" : "#1565C0", fillOpacity: 0.05, weight: 1, dashArray: "6 4" }} />
             ))}
-          </LayerGroup>
+          </LayerGroup>)}
+          <ControlDibujo onCount={setNDibujos} />
         </MapContainer>
       </div>
     </div>
   );
 }
+
 function ViewAlertas({ solicitudes, desmalezados, caminos }) {
   const emergenciasBatea = solicitudes.filter(s=>s.es_emergencia&&s.estado==="pendiente");
   const emergenciasDesmalezado = desmalezados.filter(d=>d.es_emergencia&&d.estado==="pendiente");
@@ -4056,7 +4275,7 @@ export default function App() {
       case "caminos":      return <ViewCaminos caminos={caminos} onNuevo={()=>setModalActivo("camino")} loading={loading} onRecargar={cargarDatos} />;
       case "operativos":   return <ViewOperativos operativos={operativos} solicitudes={solicitudes} desmalezados={desmalezados} loading={loading} onRecargar={cargarDatos} />;
       case "op_central":   return <ViewOperativoCentral operativos={operativosCentrales} loading={loading} onRecargar={cargarDatos} />;
-      case "mapa":         return <ViewMapa solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} />;
+      case "mapa":         return <ViewMapa solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} operativos={operativos} visitas={visitas} aseoCasos={aseoCasos} />;
       case "alertas":      return <ViewAlertas solicitudes={solicitudes} desmalezados={desmalezados} caminos={caminos} />;
       case "aseo":         return <ViewAseo usuario={usuario} />;
       case "secretario":   return <ViewSecretario />;
