@@ -2150,7 +2150,7 @@ function ViewOperativos({ operativos, solicitudes, desmalezados, loading, onReca
   );
 }
 // ============ MAPA SIG: capas territoriales + dibujo ============
-const SIG_BASE = "/sig";
+const SIG_BASE = "";
 let _geomanPromise = null;
 function cargarGeoman() {
   if (typeof window === "undefined") return Promise.reject();
