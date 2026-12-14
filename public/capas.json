@@ -1,0 +1,267 @@
+{
+ "actualizado": "2026-12-14",
+ "fuente": "SIG Municipalidad de Valparaíso",
+ "capas": [
+  {
+   "id": "calles",
+   "nombre": "Calles de Laguna Verde",
+   "categoria": "Base",
+   "color": "#555555",
+   "tipo": "LineString",
+   "n": 1836,
+   "archivo": "calles.geojson"
+  },
+  {
+   "id": "cuestas",
+   "nombre": "Cuestas (F-98 / F-730)",
+   "categoria": "Base",
+   "color": "#8B4513",
+   "tipo": "LineString",
+   "n": 8,
+   "archivo": "cuestas.geojson"
+  },
+  {
+   "id": "vialidad_supletoria",
+   "nombre": "Vialidad supletoria",
+   "categoria": "Base",
+   "color": "#A0522D",
+   "tipo": "LineString",
+   "n": 129,
+   "archivo": "vialidad_supletoria.geojson"
+  },
+  {
+   "id": "cerros_sectores",
+   "nombre": "Cerros y sectores",
+   "categoria": "Base",
+   "color": "#6D4C41",
+   "tipo": "Polygon",
+   "n": 15,
+   "archivo": "cerros_sectores.geojson"
+  },
+  {
+   "id": "fundos",
+   "nombre": "Fundos",
+   "categoria": "Base",
+   "color": "#C19A6B",
+   "tipo": "Polygon",
+   "n": 4,
+   "archivo": "fundos.geojson"
+  },
+  {
+   "id": "poblaciones",
+   "nombre": "Poblaciones",
+   "categoria": "Base",
+   "color": "#9370DB",
+   "tipo": "Polygon",
+   "n": 8,
+   "archivo": "poblaciones.geojson"
+  },
+  {
+   "id": "campamentos",
+   "nombre": "Campamentos 2024",
+   "categoria": "Base",
+   "color": "#AD1457",
+   "tipo": "Polygon",
+   "n": 23,
+   "archivo": "campamentos.geojson"
+  },
+  {
+   "id": "limite_comunal",
+   "nombre": "Límite comunal",
+   "categoria": "Base",
+   "color": "#333333",
+   "tipo": "LineString",
+   "n": 2,
+   "archivo": "limite_comunal.geojson"
+  },
+  {
+   "id": "quebradas",
+   "nombre": "Quebradas",
+   "categoria": "Riesgos",
+   "color": "#1E88E5",
+   "tipo": "LineString",
+   "n": 875,
+   "archivo": "quebradas.geojson"
+  },
+  {
+   "id": "buffer_quebradas",
+   "nombre": "Buffer de quebradas",
+   "categoria": "Riesgos",
+   "color": "#64B5F6",
+   "tipo": "MultiPolygon",
+   "n": 4,
+   "archivo": "buffer_quebradas.geojson"
+  },
+  {
+   "id": "incendios",
+   "nombre": "Incendios 2024-2025",
+   "categoria": "Riesgos",
+   "color": "#E53935",
+   "tipo": "Point",
+   "n": 46,
+   "archivo": "incendios.geojson"
+  },
+  {
+   "id": "riesgo_pendiente",
+   "nombre": "Riesgo por pendiente",
+   "categoria": "Riesgos",
+   "color": "#FB8C00",
+   "tipo": "MultiPolygon",
+   "n": 1,
+   "archivo": "riesgo_pendiente.geojson"
+  },
+  {
+   "id": "evac_tsunami",
+   "nombre": "Evacuación tsunami",
+   "categoria": "Riesgos",
+   "color": "#D81B60",
+   "tipo": "Polygon",
+   "n": 1,
+   "archivo": "evac_tsunami.geojson"
+  },
+  {
+   "id": "curva_tsunami_10m",
+   "nombre": "Curva 10 msnm",
+   "categoria": "Riesgos",
+   "color": "#F06292",
+   "tipo": "MultiLineString",
+   "n": 1,
+   "archivo": "curva_tsunami_10m.geojson"
+  },
+  {
+   "id": "humedal_criquet",
+   "nombre": "Humedal El Criquet",
+   "categoria": "Riesgos",
+   "color": "#00897B",
+   "tipo": "MultiPolygon",
+   "n": 1,
+   "archivo": "humedal_criquet.geojson"
+  },
+  {
+   "id": "humedales_urbanos",
+   "nombre": "Humedales urbanos",
+   "categoria": "Riesgos",
+   "color": "#26A69A",
+   "tipo": "MultiPolygon",
+   "n": 1,
+   "archivo": "humedales_urbanos.geojson"
+  },
+  {
+   "id": "cuerpos_agua",
+   "nombre": "Cuerpos de agua",
+   "categoria": "Agua",
+   "color": "#039BE5",
+   "tipo": "Polygon",
+   "n": 17,
+   "archivo": "cuerpos_agua.geojson"
+  },
+  {
+   "id": "buffer_cuerpos_agua",
+   "nombre": "Buffer cuerpos de agua",
+   "categoria": "Agua",
+   "color": "#4FC3F7",
+   "tipo": "Polygon",
+   "n": 14,
+   "archivo": "buffer_cuerpos_agua.geojson"
+  },
+  {
+   "id": "hidrografia_penuelas",
+   "nombre": "Hidrografía Peñuelas",
+   "categoria": "Agua",
+   "color": "#0277BD",
+   "tipo": "LineString",
+   "n": 45,
+   "archivo": "hidrografia_penuelas.geojson"
+  },
+  {
+   "id": "embalses",
+   "nombre": "Embalses",
+   "categoria": "Agua",
+   "color": "#01579B",
+   "tipo": "Point",
+   "n": 4,
+   "archivo": "embalses.geojson"
+  },
+  {
+   "id": "reserva_biosfera",
+   "nombre": "Reserva Biósfera",
+   "categoria": "Áreas protegidas",
+   "color": "#43A047",
+   "tipo": "Polygon",
+   "n": 1,
+   "archivo": "reserva_biosfera.geojson"
+  },
+  {
+   "id": "parque_quebrada_verde",
+   "nombre": "Parque Quebrada Verde",
+   "categoria": "Áreas protegidas",
+   "color": "#7CB342",
+   "tipo": "Polygon",
+   "n": 1,
+   "archivo": "parque_quebrada_verde.geojson"
+  },
+  {
+   "id": "sitios_prioritarios",
+   "nombre": "Sitios prioritarios",
+   "categoria": "Áreas protegidas",
+   "color": "#558B2F",
+   "tipo": "Polygon",
+   "n": 3,
+   "archivo": "sitios_prioritarios.geojson"
+  },
+  {
+   "id": "sn_acantilados",
+   "nombre": "SN Acantilados F. Santa María",
+   "categoria": "Áreas protegidas",
+   "color": "#33691E",
+   "tipo": "Polygon",
+   "n": 1,
+   "archivo": "sn_acantilados.geojson"
+  },
+  {
+   "id": "pisos_vegetacionales",
+   "nombre": "Pisos vegetacionales",
+   "categoria": "Áreas protegidas",
+   "color": "#9CCC65",
+   "tipo": "Polygon",
+   "n": 2,
+   "archivo": "pisos_vegetacionales.geojson"
+  },
+  {
+   "id": "premval",
+   "nombre": "PREMVAL (zonas)",
+   "categoria": "Normativa",
+   "color": "#6A1B9A",
+   "tipo": "MultiPolygon",
+   "n": 6,
+   "archivo": "premval.geojson"
+  },
+  {
+   "id": "premval_io",
+   "nombre": "PREMVAL Imagen Objetivo",
+   "categoria": "Normativa",
+   "color": "#4527A0",
+   "tipo": "MultiPolygon",
+   "n": 10,
+   "archivo": "premval_io.geojson"
+  },
+  {
+   "id": "limite_cuencas",
+   "nombre": "Límite de cuencas",
+   "categoria": "Agua",
+   "color": "#0097A7",
+   "tipo": "LineString",
+   "n": 1,
+   "archivo": "limite_cuencas.geojson"
+  },
+  {
+   "id": "vegetacion",
+   "nombre": "Uso de suelo / vegetación",
+   "categoria": "Áreas protegidas",
+   "color": "#689F38",
+   "tipo": "MultiPolygon",
+   "n": 6,
+   "archivo": "vegetacion.geojson"
+  }
+ ]
+}
